@@ -1,0 +1,7 @@
+.godot/
+*.import
+export/
+.DS_Store
+
+# Test renders from tools/capture.sh and --screenshot runs.
+screenshots/

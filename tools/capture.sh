@@ -1,0 +1,10 @@
+#!/bin/bash
+# Run the game for a test or screenshot without taking focus from other windows:
+# macOS opens it in the background (-g), and main.gd makes the window unfocusable
+# in screenshot mode. Prints the game's output when it exits.
+# Usage: tools/capture.sh [game args after --], e.g. tools/capture.sh --screenshot "$PWD/s.png" --test-combo
+cd "$(dirname "$0")/.."
+log=$(mktemp -t hunt_capture)
+open -W -g -n -a /Applications/Godot.app --stdout "$log" --stderr "$log" --args --path "$PWD" -- "$@"
+cat "$log"
+rm -f "$log"
