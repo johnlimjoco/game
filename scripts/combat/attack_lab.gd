@@ -1,12 +1,15 @@
 extends "res://scripts/core/main.gd"
 ## Attack Lab: watch, scrub and adjust one monster attack at a time, then jump into the
-## game to fight exactly that attack. Open with F2 in the game, or directly with
+## testing ground to fight exactly that attack. Open with F2 in the game, or directly with
 ##   godot --path . res://scenes/attack_lab.tscn
-## Edits to data/goblin_attacks.json made elsewhere show up here immediately.
+## Edits to data/mob_attacks.json made elsewhere show up here immediately.
 ## Shares the game's lighting and pixel look by extending the main scene's script.
 
 const Art = preload("res://scripts/core/art.gd")
-const Model = preload("res://scripts/enemies/goblin_model.gd")
+const Species = preload("res://scripts/enemies/species.gd")
+const TestingGround = preload("res://scripts/core/testing_ground.gd")
+const HitZone = preload("res://scripts/combat/hit_zone.gd")
+const Troll = preload("res://scripts/enemies/troll_model.gd")
 const Library = preload("res://scripts/combat/attack_library.gd")
 const Timeline = preload("res://scripts/combat/timeline.gd")
 
@@ -19,12 +22,12 @@ const POSE_RANGES := {
 	"lx": [-90, 230, "free arm lift"], "ly": [-120, 120, "free arm swing"], "lz": [-120, 20, "free arm out"],
 	"lel": [0, 140, "free elbow"],
 	"lean": [-80, 60, "body lean (- forward)"], "twist": [-180, 180, "body turn (+ left)"], "squash": [0.6, 1.3, "crouch / stretch"],
-	"legl": [-70, 70, "left leg"], "legr": [-70, 70, "right leg"], "gape": [0.1, 1.8, "mouth open"], "run": [0, 1, "running legs"],
+	"legl": [-70, 70, "left leg"], "legr": [-70, 70, "right leg"], "gape": [0.1, 2.0, "mouth open"], "stand": [0, 1.15, "bear: all fours / upright"], "run": [0, 1, "running legs"],
 }
 
 # Remembered when hopping to the game and back.
-static var monster_id := "mauler"
-static var attack_id := "mace_slam"
+static var monster_id := "bear"
+static var attack_id := "stomp"
 
 var _move := {}
 var _frame := 0.0
@@ -38,11 +41,13 @@ var _distance := 1.4  # Where the target stands.
 
 var _model: Node3D
 var _target: Node3D
+var _rock: Node3D  # A thrown rock in flight.
 var _zone: ImmediateMesh
 var _yaw := deg_to_rad(68.0)  # On the weapon side.
 var _pitch := deg_to_rad(-12.0)
 var _zoom := 4.2
 var _timeline: Control
+var _kind := {}
 var _buttons := {}
 var _sliders := {}
 var _title: Label
@@ -93,16 +98,19 @@ func _build_stage() -> void:
 	# Distance rings, one per meter.
 	var rings := ImmediateMesh.new()
 	rings.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
-	for r in range(1, 6):
+	for r in range(1, 16):
 		for k in 64:
 			var a := Vector3(sin(TAU * k / 64.0), 0, cos(TAU * k / 64.0))
 			var b := Vector3(sin(TAU * (k + 1) / 64.0), 0, cos(TAU * (k + 1) / 64.0))
 			for p in [a * r, b * r, b * (r + 0.02), a * r, b * (r + 0.02), a * (r + 0.02)]:
 				rings.surface_add_vertex(p + Vector3(0, 0.006, 0))
 	rings.surface_end()
-	_flat_mesh(rings, Color(0.75, 0.8, 0.8, 0.35))
+	add_child(HitZone.surface(rings, Color(0.75, 0.8, 0.8, 0.35)))
 	_zone = ImmediateMesh.new()
-	_flat_mesh(_zone, Color.WHITE)
+	add_child(HitZone.surface(_zone))
+	_rock = Node3D.new()
+	add_child(_rock)
+	Troll.boulder(_rock, 0.52)
 	# A hunter-sized training post.
 	_target = Node3D.new()
 	add_child(_target)
@@ -110,20 +118,6 @@ func _build_stage() -> void:
 	Art.capsule(_target, Vector3(0, 0.75, 0), Vector3(0, 1.0, 0), 0.11, Color(0.36, 0.44, 0.28))
 	Art.sphere(_target, 0.14, Vector3(0, 1.42, 0), Color(0.36, 0.44, 0.28))
 	Art.cylinder(_target, 0.3, 0.26, 0.05, Vector3(0, 0.025, 0), Color(0.30, 0.24, 0.18))
-
-
-func _flat_mesh(mesh: Mesh, color: Color) -> void:
-	var mi := MeshInstance3D.new()
-	mi.mesh = mesh
-	var m := StandardMaterial3D.new()
-	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	m.vertex_color_use_as_albedo = true
-	m.cull_mode = BaseMaterial3D.CULL_DISABLED
-	m.albedo_color = color
-	mi.material_override = m
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(mi)
 
 
 # --- Interface ---------------------------------------------------------------
@@ -158,7 +152,18 @@ func _build_panels() -> void:
 	var list := _panel(layer, Rect2(0, 0, 168, 455))
 	_label(list, "ATTACK LAB", 13, Color(1, 0.95, 0.6))
 	for m in Library.data():
-		_label(list, m, 10, Color(0.6, 0.72, 0.8))
+		# Click a monster to see its attacks.
+		var title := Button.new()
+		title.flat = true
+		title.text = m
+		title.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		title.focus_mode = Control.FOCUS_NONE
+		title.add_theme_font_size_override("font_size", 11)
+		title.add_theme_color_override("font_color", Color(0.6, 0.72, 0.8))
+		title.pressed.connect(_show.bind(m, Library.data()[m].attacks.keys()[0]))
+		for style in ["normal", "hover", "pressed"]:
+			title.add_theme_stylebox_override(style, StyleBoxEmpty.new())
+		list.add_child(title)
 		for a in Library.data()[m].attacks:
 			var b := Button.new()
 			b.flat = true
@@ -171,7 +176,7 @@ func _build_panels() -> void:
 				b.add_theme_stylebox_override(style, StyleBoxEmpty.new())
 			list.add_child(b)
 			_buttons[m + "/" + a] = b
-	_label(list, "\nSpace  play / pause\nLeft Right  step a frame\nUp Down  change attack\n1 2 3 4  full, 1/2, 1/4, 1/10 speed\nDrag  turn,  wheel  zoom\nS  save     U  undo all\nEnter  FIGHT this attack\nG  full game", 9, Color(0.7, 0.72, 0.76))
+	_label(list, "\nSpace  play / pause\nLeft Right  step a frame\nUp Down  change attack\n1 2 3 4  full, 1/2, 1/4, 1/10 speed\nDrag  turn,  wheel  zoom\nS  save     U  undo all\nEnter  FIGHT this attack\nT  testing ground\nG  full game", 9, Color(0.7, 0.72, 0.76))
 
 	var side := _panel(layer, Rect2(734, 0, 226, 455))
 	_label(side, "TIMING AND HIT", 10, Color(1, 0.95, 0.6))
@@ -180,9 +185,9 @@ func _build_panels() -> void:
 	_slider(side, "damage", "damage", 1, 100, 1)
 	_slider(side, "weight", "weapon weight", 5, 60, 1)
 	_slider(side, "stagger", "stagger multiplier", 0.2, 3.0, 0.05)
-	_slider(side, "reach", "reach (m)", 0.5, 4.0, 0.05)
+	_slider(side, "reach", "reach (m)", 0.5, 6.0, 0.05)
 	_slider(side, "arc", "arc (deg each side)", 5, 180, 5)
-	_slider(side, "distance", "target distance", 0.5, 4.5, 0.1)
+	_slider(side, "distance", "target distance", 0.5, 16.0, 0.1)
 	_key_title = _label(side, "", 10, Color(1, 0.95, 0.6))
 	for k in POSE_RANGES:
 		var r: Array = POSE_RANGES[k]
@@ -233,21 +238,21 @@ func _show(m: String, a: String) -> void:
 	if not Library.data().has(m) or not Library.data()[m].attacks.has(a):
 		m = Library.data().keys()[0]
 		a = Library.data()[m].attacks.keys()[0]
-	if _model == null or m != monster_id or _model.kind.name != m:
+	if _model == null or m != monster_id or _kind.name != m:
 		if _model:
 			_model.queue_free()
-		_model = Model.new()
+		_kind = Species.named(m)
+		_model = Species.model(_kind)
 		add_child(_model)
-		for i in Model.KINDS.size():
-			if Model.KINDS[i].name == m:
-				_model.build(i)
+		_zoom = 3.4 + 1.5 * _kind.shadow
 	monster_id = m
 	attack_id = a
 	_move = Library.attack(m, a)
 	_frame = 0.0
 	_playing = true
-	_distance = clampf((_move.range[0] + _move.range[1]) * 0.5, 0.8, 4.5)
+	_distance = clampf((_move.range[0] + _move.range[1]) * 0.5, 0.8, 4.5 if not _kind.big else 10.0)
 	for id in _buttons:
+		_buttons[id].visible = id.begins_with(m + "/")
 		_buttons[id].add_theme_color_override("font_color", Color(1, 0.95, 0.6) if id == m + "/" + a else Color(0.8, 0.82, 0.85))
 	_pick_key(mini(_key, _move.keys.size() - 2))
 
@@ -272,7 +277,7 @@ func _refresh() -> void:
 	_set_slider("stagger", _move.hits[0].get("stagger", 1.0))
 	_set_slider("distance", _distance)
 	for k in POSE_RANGES:
-		_set_slider(k, key.pose.get(k, Library.GUARD[k]))
+		_set_slider(k, key.pose.get(k, Library.guard(monster_id)[k]))
 	_refreshing = false
 
 
@@ -332,7 +337,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		if event.button_index == MOUSE_BUTTON_WHEEL_UP:
 			_zoom = maxf(_zoom * 0.92, 1.5)
 		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
-			_zoom = minf(_zoom * 1.08, 12.0)
+			_zoom = minf(_zoom * 1.08, 22.0)
 	if not event is InputEventKey or not event.pressed:
 		return
 	match event.keycode:
@@ -355,17 +360,23 @@ func _unhandled_input(event: InputEvent) -> void:
 			_reload()
 		KEY_ENTER, KEY_KP_ENTER:
 			_play_game(monster_id, attack_id)
+		KEY_T, KEY_F4:
+			_play_game("", "", "testing_ground")
 		KEY_G, KEY_F2:
 			_play_game("", "")
 		KEY_ESCAPE:
 			get_tree().quit()
 
 
-## Into the game; unsaved changes come along, since both share the loaded data.
-func _play_game(kind: String, attack: String) -> void:
-	GoblinBand.only_kind = kind
-	GoblinBand.only_attack = attack
-	get_tree().change_scene_to_file("res://scenes/main.tscn")
+## Into the testing ground against one attack, or the full level when none is given. Unsaved
+## changes come along, since everything shares the loaded data.
+func _play_game(kind: String, attack: String, scene := "") -> void:
+	MobBand.only_attack = attack
+	if kind != "":
+		TestingGround.lineup = {kind: 1}
+		TestingGround.skip_menu = true
+		scene = "testing_ground"
+	get_tree().change_scene_to_file("res://scenes/%s.tscn" % (scene if scene != "" else "hunt"))
 
 
 # --- Playback ----------------------------------------------------------------
@@ -393,39 +404,32 @@ func _process(delta: float) -> void:
 func _pose(delta: float) -> void:
 	var f := minf(_frame, _move.frames)
 	var at := Library.travel(_move, f)
-	at.x = minf(at.x, maxf(_distance - 0.56, 0.0))  # Stopped by the target, as in the game.
-	_model.position = Vector3(0, 0, -at.x)
-	_model.apply_pose(_model.carry(Library.sample(_move, f)), 1.0, at.y)
+	at.x = minf(at.x, maxf(_distance - 0.3 - (0.0 if _kind.flies else _kind.radius), 0.0))  # Stopped by the target, as in the game.
+	_model.position = Vector3(0, 1.2 if _kind.flies else 0.0, -at.x)
+	_model.apply_pose(_model.carry(Library.sample(_move, f, Library.guard(monster_id))), 1.0, at.y)
 	_model.sway(delta * (_speed if _playing else 0.0), 0.0)
+	if _move.has("rock"):
+		_model.hold_rock(f >= _move.rock[0] and f < _move.rock[1])
 	_model.show_glint(Library.glint(_move, f))
 	_target.position = Vector3(0, 0, -_distance)
 	_target.visible = not _post_hidden
 	var live := Library.live_hit(_move, f)
 	var gap := _distance - at.x
 	var hit: Dictionary = _move.hits[maxi(live, 0)]
-	var struck: bool = live >= 0 and absf(gap) <= hit.reach and (gap > 0.0 or hit.arc > 90.0)
+	var thrown: bool = hit.has("thrown")
+	var flown: float = (f - hit.from) / maxf(_distance / 13.0 * 60.0, 39.0)  # As in thrown_rock.gd.
+	_rock.visible = thrown and flown >= 0.0 and flown < 1.0
+	if _rock.visible:
+		_rock.position = Vector3(0, lerpf(3.0, 0.2, flown) + 4.0 * flown * (1.0 - flown), lerpf(-1.0, -_distance, flown))
+	var struck: bool = (thrown and flown >= 1.0 and flown < 1.15) or live >= 0 and not thrown and absf(gap) <= hit.reach and (gap > 0.0 or hit.arc > 90.0)
 	if struck != _target.get_meta("struck", false):
 		_target.set_meta("struck", struck)
 		Art.tint(_target, Color(1, 0.2, 0.15, 0.7) if struck else Color.TRANSPARENT)
-	_draw_zone(-at.x, hit.reach, deg_to_rad(hit.arc), live >= 0)
-	var basis := Basis.from_euler(Vector3(_pitch, _yaw, 0))
-	var focus := Vector3(0, 0.65, -at.x * 0.85 - 0.4)
-	_behind_cam.global_transform = Transform3D(basis, focus + basis.z * _zoom)
-
-
-## The area the attack covers: faint while it's coming, red while it can hurt.
-func _draw_zone(z: float, reach: float, arc: float, live: bool) -> void:
 	_zone.clear_surfaces()
-	_zone.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
-	_zone.surface_set_color(Color(0.95, 0.2, 0.15, 0.6) if live else Color(1.0, 0.85, 0.4, 0.16))
-	var center := Vector3(0, 0.012, z)
-	for k in 32:
-		var a := lerpf(-arc, arc, k / 32.0)
-		var b := lerpf(-arc, arc, (k + 1) / 32.0)
-		_zone.surface_add_vertex(center)
-		_zone.surface_add_vertex(center + Vector3(sin(a), 0, -cos(a)) * reach)
-		_zone.surface_add_vertex(center + Vector3(sin(b), 0, -cos(b)) * reach)
-	_zone.surface_end()
+	HitZone.fan(_zone, Vector3(0, 0.012, -_distance if thrown else -at.x), 0.0, hit.reach, deg_to_rad(hit.arc), struck if thrown else live >= 0)
+	var basis := Basis.from_euler(Vector3(_pitch, _yaw, 0))
+	var focus := Vector3(0, 0.45 + 0.35 * _kind.shadow, -at.x * 0.85 - 0.4)
+	_behind_cam.global_transform = Transform3D(basis, focus + basis.z * _zoom)
 
 
 ## Test hook: --sheet <folder> saves one image per attack, showing each key pose in order
@@ -436,8 +440,8 @@ func _make_sheets() -> void:
 	var ids: Array = [monster_id + "/" + attack_id] if "--attack" in args else _buttons.keys()
 	DirAccess.make_dir_recursive_absolute(_sheet)
 	for id: String in ids:
-		_zoom = 4.6
 		_show(id.get_slice("/", 0), id.get_slice("/", 1))
+		_zoom = 1.8 + 2.8 * _kind.shadow
 		var frames: Array = []
 		for key in _move.keys.slice(1, -1):
 			frames.append(key.frame)

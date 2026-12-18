@@ -40,7 +40,11 @@ void fragment() {
 	float normal_edge = 0.0;
 	for (int i = 0; i < 4; i++) {
 		// Only the nearer pixel of an edge gets the outline.
-		depth_edge = max(depth_edge, linear_depth(uv + offs[i], INV_PROJECTION_MATRIX) - d);
+		// A surface that slopes away evenly, like flat ground seen at a low angle, isn't an edge:
+		// what counts is how much further the depth jumps than it did on the opposite side.
+		float jump = linear_depth(uv + offs[i], INV_PROJECTION_MATRIX) - d;
+		float before = d - linear_depth(uv - offs[i], INV_PROJECTION_MATRIX);
+		depth_edge = max(depth_edge, jump - max(before, 0.0));
 		normal_edge += 1.0 - dot(n, view_normal(uv + offs[i]));
 	}
 	ALBEDO = vec3(0.0);

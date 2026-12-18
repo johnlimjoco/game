@@ -9,8 +9,18 @@ static func step_up(body: CharacterBody3D, motion: Vector3, max_step: float) -> 
 	# which the rounded capsule doesn't count as floor.
 	if body.velocity.y > 0.5 or motion.length() < 0.0001:
 		return 0.0
-	# Look a little further ahead than one frame, so slow walking still detects the ledge.
-	var probe := motion.normalized() * maxf(motion.length(), 0.08)
+	# Look a little further ahead than one frame, so slow walking still detects the ledge. In the
+	# inner corner between two ledges the rounded body only finds a footing further on again.
+	for reach: float in [0.08, 0.2]:
+		var rise := _rise(body, motion.normalized() * maxf(motion.length(), reach), max_step)
+		if rise > 0.0:
+			body.global_position.y += rise
+			return rise
+	return 0.0
+
+
+## How far up the body must go to carry on over a ledge, or 0 if it can't or needn't.
+static func _rise(body: CharacterBody3D, probe: Vector3, max_step: float) -> float:
 	var from := body.global_transform
 	if not body.test_move(from, probe):
 		return 0.0  # Nothing in the way.
@@ -26,6 +36,5 @@ static func step_up(body: CharacterBody3D, motion: Vector3, max_step: float) -> 
 	if body.test_move(ahead, -lift, hit):
 		var rise := lift.y + hit.get_travel().y
 		if rise > 0.01 and hit.get_normal().y > cos(body.floor_max_angle):
-			body.global_position.y += rise + 0.01
 			return rise + 0.01
 	return 0.0

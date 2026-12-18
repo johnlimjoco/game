@@ -171,6 +171,10 @@ const GUARD_LEAN := -0.13
 const ALERT_RANGE := 12.0
 
 
+## For testing: blows hurt but never kill.
+var cannot_die := false
+
+
 func _ready() -> void:
 	var capsule := CapsuleShape3D.new()
 	capsule.radius = 0.3
@@ -181,7 +185,7 @@ func _ready() -> void:
 	add_child(cs)
 	# Layer 3: goblins are stopped by the hunter, but can't box the hunter in.
 	collision_layer = 4
-	collision_mask = 1
+	collision_mask = 1 | 16  # The world, and bodies too big to run through.
 	floor_snap_length = 0.4
 	floor_max_angle = deg_to_rad(50.0)
 	_build_model()
@@ -396,10 +400,11 @@ func _strike_enemies() -> void:
 	for enemy: Node3D in get_tree().get_nodes_in_group("enemies"):
 		if enemy in _struck or not enemy.is_alive():
 			continue
-		var to := enemy.global_position - global_position
-		var height := absf(to.y)
+		# Measured to its hide, which on a big body is well short of its middle.
+		var to: Vector3 = enemy.nearest(global_position) - global_position
+		var height := to.y
 		to.y = 0.0
-		if to.length() > SWORD_REACH or height > 1.3:
+		if to.length() - enemy.kind.girth > SWORD_REACH or height > (2.1 if enemy.kind.flies else 1.3) or height < -1.3:
 			continue
 		# Swings cover the front; the spinning finisher hits all around.
 		if to.length() > 0.4 and to.normalized().dot(_attack_dir) < move.get("arc", 0.15):
@@ -409,7 +414,7 @@ func _strike_enemies() -> void:
 		var damage: int = move.get("damage", 1)
 		var broke: bool = enemy.take_hit(global_position, damage, move.get("force", 4.0),
 			Stagger.damage(weapon_weight, move.active[0] * move.dur, move.get("stagger", 1.0)))
-		get_tree().call_group("damage_numbers", "pop", enemy.global_position + Vector3(0, 1.0, 0), damage, broke)
+		get_tree().call_group("damage_numbers", "pop", enemy.hit_spot(global_position), damage, broke)
 
 
 ## Called by enemies. Returns false if the blow missed (rolling, or hit a moment ago).
@@ -419,7 +424,7 @@ func take_hit(from: Vector3, damage: int, force := 5.5, stagger := 1000.0) -> bo
 	var away := global_position - from
 	away.y = 0.0
 	away = away.normalized()
-	health = maxi(health - damage, 0)
+	health = maxi(health - damage, 1 if cannot_die else 0)
 	poise -= stagger
 	_since_hit = 0.0
 	_mercy = MERCY_TIME
@@ -450,6 +455,21 @@ func take_hit(from: Vector3, damage: int, force := 5.5, stagger := 1000.0) -> bo
 		_fall = 0.0
 		defeated.emit()
 	return true
+
+
+## Fell somewhere with no way out: put back on safe ground, worse for wear but never killed by it.
+func return_to(at: Vector3, cost: int) -> void:
+	var left := maxi(health - cost, 1)
+	var rested := stamina
+	var steady := poise
+	revive(at)
+	health = left
+	stamina = rested
+	poise = steady
+	_attack = ""
+	attack_active = false
+	_roll_left = 0.0
+	invulnerable = false
 
 
 ## Back on their feet at a spot, with full health.

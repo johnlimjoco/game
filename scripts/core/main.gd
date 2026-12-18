@@ -1,5 +1,6 @@
 extends Node3D
-## Mood-test scene: builds the arena, characters, camera, lighting, rain and post-processing.
+## The practice arena, used by the Attack Lab and for quick tests. It also holds everything the
+## full level (scripts/level/hunt.gd) shares: characters, camera, lighting and post-processing.
 ## WASD / left stick to run, Space / A to jump, Shift / B to dodge roll,
 ## mouse / right stick to look around, C to switch cameras, H to toggle the white edge lines.
 ## Esc frees the mouse (click to recapture); Esc again quits.
@@ -8,7 +9,7 @@ extends Node3D
 const ArenaScript = preload("res://scripts/arena/ruin_arena.gd")
 const HunterScript = preload("res://scripts/hunter/placeholder_hunter.gd")
 const MonsterScript = preload("res://scripts/monster/placeholder_monster.gd")
-const GoblinBand = preload("res://scripts/enemies/goblin_band.gd")
+const MobBand = preload("res://scripts/enemies/mob_band.gd")
 const PixelCamera = preload("res://scripts/core/pixel_camera.gd")
 const FollowCamera = preload("res://scripts/core/follow_camera.gd")
 const Hud = preload("res://scripts/core/hud.gd")
@@ -46,6 +47,7 @@ var _weather: Dictionary = _pick_weather()
 var _screenshot_frame := 90
 var _hunter: CharacterBody3D
 var _band: Node3D
+var _sun: DirectionalLight3D
 var _hud: Control
 var _behind_cam: Camera3D
 var _overhead_cam: Camera3D
@@ -61,11 +63,10 @@ func _ready() -> void:
 		# Test renders shouldn't steal focus from whatever the user is doing.
 		DisplayServer.window_set_flag(DisplayServer.WINDOW_FLAG_NO_FOCUS, true)
 
-	_setup_light()
-	add_child(ArenaScript.new())
+	_make_world()
 
 	var hunter: CharacterBody3D = HunterScript.new()
-	hunter.position = HUNTER_START
+	hunter.position = _start_spot()
 	if "--test-walk" in args:
 		hunter.test_input = Vector2(0.0, 1.0)
 	if "--test-path" in args:
@@ -77,7 +78,7 @@ func _ready() -> void:
 	if fi >= 0 and fi + 1 < args.size():
 		_screenshot_frame = int(args[fi + 1])
 	_hunter = hunter
-	hunter.rotation.y = deg_to_rad(-54.0)  # Facing the dragon.
+	hunter.rotation.y = _start_facing()
 	add_child(hunter)
 
 	if SHOW_DRAGON or "--dragon" in args:
@@ -86,17 +87,13 @@ func _ready() -> void:
 		monster.rotation.y = deg_to_rad(120.0)
 		add_child(monster)
 
-	_band = GoblinBand.new()
-	_band.camps = GOBLIN_CAMPS
-	_band.target = hunter
-	add_child(_band)
+	_add_goblins()
 	hunter.defeated.connect(_on_hunter_defeated)
 
 	# Behind-the-hunter camera (default) and the fixed overhead camera.
 	_behind_cam = FollowCamera.new()
 	_behind_cam.target = hunter
-	_behind_cam.pitch_deg = -6.0  # Start a little level, so the dragon's head is in view.
-	_behind_cam.environment = _make_environment(8.0, 150.0, 0.55)
+	_set_up_camera()
 	add_child(_behind_cam)
 	# Test hook: orbit the camera (degrees) to see the hunter from the side or front.
 	var ci := args.find("--cam-yaw")
@@ -145,6 +142,38 @@ func _ready() -> void:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 
+var _hint_label: Label
+
+
+func _make_world() -> void:
+	_setup_light()
+	add_child(ArenaScript.new())
+
+
+func _start_spot() -> Vector3:
+	return HUNTER_START
+
+
+func _start_facing() -> float:
+	return deg_to_rad(-54.0)  # Toward the dragon.
+
+
+func _set_up_camera() -> void:
+	_behind_cam.pitch_deg = -6.0  # Start a little level, so the dragon's head is in view.
+	_behind_cam.environment = _make_environment(8.0, 150.0, 0.55)
+
+
+func _add_goblins() -> void:
+	_band = MobBand.new()
+	_band.camps = GOBLIN_CAMPS
+	_band.target = _hunter
+	add_child(_band)
+
+
+func _hint() -> String:
+	return "WASD run   Space jump   Shift roll   Click attack   Mouse look   C camera   F2 attack lab   F4 testing ground   F3 stats   Esc free mouse"
+
+
 static func _pick_weather() -> Dictionary:
 	var args := OS.get_cmdline_user_args()
 	var i := args.find("--weather")
@@ -190,6 +219,7 @@ func _make_environment(fog_begin: float, fog_end: float, fog_curve: float) -> En
 
 func _setup_light() -> void:
 	var sun := DirectionalLight3D.new()
+	_sun = sun
 	sun.light_color = _weather.sun
 	sun.light_energy = _weather.sun_energy
 	sun.shadow_enabled = true
@@ -270,9 +300,8 @@ func _add_controls_hint() -> void:
 	layer.layer = 2  # Above the color grade, so the text stays readable.
 	add_child(layer)
 	var label := Label.new()
-	label.text = "WASD run   Space jump   Shift roll   Click attack   Mouse look   C camera   F2 attack lab   F3 stats   Esc free mouse"
-	if GoblinBand.only_kind != "":
-		label.text = "PRACTICE: %s / %s     F2 back to the attack lab" % [GoblinBand.only_kind, GoblinBand.only_attack]
+	label.text = _hint()
+	_hint_label = label
 	label.position = Vector2(8, 6)
 	label.add_theme_font_size_override("font_size", 10)
 	label.add_theme_color_override("font_color", Color(0.85, 0.87, 0.9, 0.75))
@@ -307,6 +336,9 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_F2:
 		get_tree().change_scene_to_file("res://scenes/attack_lab.tscn")
 		return
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_F4:
+		get_tree().change_scene_to_file("res://scenes/testing_ground.tscn")
+		return
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_C:
 		if _behind_cam.current:
 			_overhead_cam.current = true
@@ -319,7 +351,7 @@ func _process(_delta: float) -> void:
 		return
 	_frames += 1
 	if _frames % 6 == 0 and ("--trace" in OS.get_cmdline_user_args()):
-		print("t=", _frames, " pos ", _hunter.global_position.snapped(Vector3.ONE * 0.01), " floor ", _hunter.is_on_floor(), " rolling ", _hunter.is_rolling(), " health ", _hunter.health, " goblins ", _band.goblins.map(func(g): return "%d:%d" % [g.state, g.health]))
+		print("t=", _frames, " pos ", _hunter.global_position.snapped(Vector3.ONE * 0.01), " floor ", _hunter.is_on_floor(), " rolling ", _hunter.is_rolling(), " health ", _hunter.health, " goblins ", [] if _band == null else _band.mobs.map(func(g): return "%d:%d" % [g.state, g.health]))
 	var uargs := OS.get_cmdline_user_args()
 	if "--test-knockback" in uargs and _frames == 15:
 		_hunter.revive(Vector3(9.0, 0.6, -4.0))  # Open ground, clear of the camera.

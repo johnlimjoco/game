@@ -3,7 +3,8 @@ extends RefCounted
 ## Everything is measured in frames (60 per second), degrees and meters.
 ##
 ## A monster: health, poise (stagger damage it takes before being knocked back) and
-## weapon_weight (heavier weapons do more stagger damage; see stagger.gd).
+## weapon_weight (heavier weapons do more stagger damage; see stagger.gd), and optionally
+## guard: its own resting pose, over GUARD below.
 ##
 ## An attack:
 ##   label, frames      display name and total length
@@ -12,12 +13,16 @@ extends RefCounted
 ##   cooldown           optional: seconds before the same monster may use it again
 ##   lead               optional: seconds ahead of a moving hunter to aim
 ##   steer              optional: degrees per second a charge can bend once under way
+##   turn               optional: while tracking, turn at most this many degrees per second
+##   stride             optional: leg swing per meter while running (radians, default 4.6)
+##   rock               optional [from, to] frames a rock is held, for throws
 ##   armor              optional [from, to] extra frames in which hits don't interrupt it
 ##   lunge              forward moves: from/to frames and meters covered
 ##   hop                optional jump: from/to frames and height
 ##   hits               live windows: from/to frames, damage, reach (m), arc (degrees to
 ##                      each side of straight ahead), knockback (m/s), stagger (optional
-##                      multiplier on stagger damage, default 1)
+##                      multiplier on stagger damage, default 1). shake: jolts the view and kicks up
+##                      dust; sweep: draws a streak along the swing; thrown: launches a rock, and reach is the size of its impact
 ##   keys               named key poses: frame, ease into it (smooth, in, out, linear), pose
 ##
 ## Pose angles (degrees; anything left out uses GUARD):
@@ -27,6 +32,7 @@ extends RefCounted
 ##   squash                1 = normal, less = crouched, more = stretched
 ##   legl legr             legs, positive = forward
 ##   gape                  how open the mouth is;  chain: 1 = flail chain flung out straight
+##   stand                 bear only: 0 on all fours, 1 reared up on its hind legs
 ##   run                   1 = legs run in step with the ground covered (for charges)
 
 const Stagger = preload("res://scripts/combat/stagger.gd")
@@ -34,13 +40,13 @@ const Stagger = preload("res://scripts/combat/stagger.gd")
 const FPS := 60.0
 ## Frames before the first hit at which the weapon glints.
 const GLINT_LEAD := 16.0
-const PATH := "res://data/goblin_attacks.json"
+const PATH := "res://data/mob_attacks.json"
 
 const GUARD := {
 	"sx": 26.0, "sy": 0.0, "sz": 17.0, "el": 46.0, "wx": 63.0,
 	"lx": 12.0, "ly": 0.0, "lz": -20.0, "lel": 34.0,
 	"lean": 0.0, "twist": 0.0, "squash": 1.0,
-	"legl": 0.0, "legr": 0.0, "gape": 0.65, "chain": 0.0, "run": 0.0,
+	"legl": 0.0, "legr": 0.0, "gape": 0.65, "chain": 0.0, "stand": 0.0, "run": 0.0,
 }
 const EASES := ["smooth", "in", "out", "linear"]
 
@@ -67,12 +73,17 @@ static func monster(id: String) -> Dictionary:
 	return data()[id]
 
 
+## The monster's resting pose.
+static func guard(id: String) -> Dictionary:
+	return GUARD.merged(monster(id).get("guard", {}), true)
+
+
 static func attack(monster_id: String, attack_id: String) -> Dictionary:
 	return data()[monster_id].attacks[attack_id]
 
 
 ## Full pose (degrees) at a frame, eased between the key poses around it.
-static func sample(move: Dictionary, frame: float) -> Dictionary:
+static func sample(move: Dictionary, frame: float, rest := GUARD) -> Dictionary:
 	var keys: Array = move.keys
 	var a: Dictionary = keys[0]
 	var b: Dictionary = keys[keys.size() - 1]
@@ -88,18 +99,18 @@ static func sample(move: Dictionary, frame: float) -> Dictionary:
 		"smooth": u = smoothstep(0.0, 1.0, u)
 	var out := {}
 	for k in GUARD:
-		out[k] = lerpf(_value(move, a, k), _value(move, b, k), u)
-	var stride: float = sin(travel(move, frame).x * 4.6) * 58.0 * out.run
+		out[k] = lerpf(_value(move, a, k, rest), _value(move, b, k, rest), u)
+	var stride: float = sin(travel(move, frame).x * move.get("stride", 4.6)) * 58.0 * out.run
 	out.legl += stride
 	out.legr -= stride
 	return out
 
 
-static func _value(move: Dictionary, key: Dictionary, k: String) -> float:
+static func _value(move: Dictionary, key: Dictionary, k: String, rest: Dictionary) -> float:
 	# Spinning attacks finish a whole number of turns round, rather than unwinding.
 	if k == "twist" and key.frame >= move.frames:
 		return move.get("end_twist", 0.0)
-	return key.pose.get(k, GUARD[k])
+	return key.pose.get(k, rest[k])
 
 
 ## Forward speed (m/s) at a frame.
@@ -178,6 +189,8 @@ static func set_recovery(move: Dictionary, frames: float) -> void:
 static func _retime(move: Dictionary, to: Callable) -> void:
 	move.frames = to.call(float(move.frames))
 	move.track_until = to.call(float(move.track_until))
+	if move.has("rock"):
+		move.rock = move.rock.map(func(f: float) -> float: return to.call(f))
 	if move.has("armor"):
 		move.armor = move.armor.map(func(f: float) -> float: return to.call(f))
 	for key in move.keys:
@@ -202,6 +215,8 @@ static func save() -> void:
 		out.append('  "%s": {' % m)
 		out.append('    "health": %s, "poise": %s, "weapon_weight": %s,' % [
 			_json(v.health), _json(v.poise), _json(v.get("weapon_weight", 20.0))])
+		if v.has("guard"):
+			out.append('    "guard": %s,' % _json(v.guard))
 		out.append('    "attacks": {')
 		var ids: Array = v.attacks.keys()
 		for id in ids:

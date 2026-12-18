@@ -1,23 +1,10 @@
-extends Node3D
+extends "res://scripts/enemies/mob_model.gd"
 ## A goblin's looks: huge wide head, saucer eyes, toothy mouth, long ears, stubby body.
 ## Every goblin shares this rig and proportions; KINDS picks skin, horns, clothes and weapon.
 ## Faces local -Z, feet at y = 0, top of the skull at HEIGHT (horns and ears reach past it).
 
-const Art = preload("res://scripts/core/art.gd")
-
 ## Three quarters of the hunter, who stands 1.57 m to the crown of the hood.
 const HEIGHT := 1.18
-
-const BONE := Color(0.90, 0.85, 0.70)
-const EYE := Color(0.98, 0.95, 0.82)
-const DARK := Color(0.09, 0.07, 0.09)
-const MOUTH := Color(0.42, 0.08, 0.12)
-const TONGUE := Color(0.82, 0.33, 0.38)
-const IRON := Color(0.42, 0.43, 0.48)
-const IRON_DARK := Color(0.24, 0.24, 0.30)
-const WOOD := Color(0.50, 0.33, 0.20)
-const LEATHER := Color(0.36, 0.23, 0.15)
-const BANNER := Color(0.86, 0.80, 0.66)
 
 ## How far along each weapon the warning glint appears.
 const GLINT_AT := {"sword": -0.6, "mace": -0.52, "flail": -0.4, "hatchet": -0.34, "axe": -0.6, "spear": -0.95}
@@ -42,26 +29,14 @@ const KINDS := [
 		"speed": 5.4, "circle": 4.6, "ranged": true, "rest": [1.6, 2.8]},
 ]
 
-var kind: Dictionary
-var body: Node3D  # Everything; squashed, leaned and spun as a whole.
-var head: Node3D
-var mouth: Node3D
-var legs: Array[Node3D] = []
-var arms: Array[Node3D] = []  # Left, right.
-var elbows: Array[Node3D] = []
-var wrists: Array[Node3D] = []
-var ears: Array[Node3D] = []
-
 var _chain: Node3D  # Flail chain, swinging from the end of the shaft.
 var _cloth: ImmediateMesh
 var _cloth_t := 0.0
-var _twist := 0.0
-var _glint: Node3D
 var _fling := 0.0  # How straight the flail chain is flung out.
 
 
-func build(kind_index: int) -> void:
-	kind = KINDS[kind_index % KINDS.size()]
+func build(which: Dictionary) -> void:
+	kind = which
 	var skin: Color = kind.skin
 	var cloth: Color = kind.cloth
 	var wide: float = kind.wide
@@ -101,33 +76,8 @@ func build(kind_index: int) -> void:
 		_build_shield(wrists[0])
 	elif kind.off == "banner":
 		_build_banner(wrists[0])
-	# Merge each joint's parts, so a goblin costs about a dozen draw calls, not eighty.
-	for joint in _joints(self):
-		Art.bake(joint)
-	# A four-pointed sparkle near the weapon's end, shown as a warning before a hit.
-	_glint = _joint(wrists[1], Vector3(0, GLINT_AT[kind.weapon], 0))
-	for size in [Vector3(0.5, 0.035, 0.035), Vector3(0.035, 0.5, 0.035), Vector3(0.035, 0.035, 0.5), Vector3.ONE * 0.11]:
-		var ray := Art.soft(_glint, size, Vector3.ZERO, EYE)
-		ray.material_override = Art.glow(Color(1.0, 0.93, 0.7), 1.5)
-		ray.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_glint.visible = false
-
-
-func _joint(parent: Node3D, pos: Vector3) -> Node3D:
-	var n := Node3D.new()
-	n.position = pos
-	n.set_meta("joint", true)
-	parent.add_child(n)
-	return n
-
-
-func _joints(node: Node) -> Array[Node3D]:
-	var out: Array[Node3D] = []
-	for child in node.get_children():
-		if child.has_meta("joint"):
-			out.append(child)
-		out.append_array(_joints(child))
-	return out
+	_bake_joints()
+	_add_glint(wrists[1], Vector3(0, GLINT_AT[kind.weapon], 0))
 
 
 func _build_head(skin: Color) -> void:
@@ -198,16 +148,6 @@ func _build_head(skin: Color) -> void:
 				_horn([Vector3(side * 0.26, 0.46, 0.02), Vector3(side * 0.4, 0.52, 0.02), Vector3(side * 0.43, 0.66, 0)], 0.06)
 
 
-## A tapering horn through a list of points.
-func _horn(points: Array, radius: float) -> void:
-	var n := points.size() - 1
-	for i in n:
-		var r0 := radius * (1.0 - float(i) / n)
-		var r1 := radius * (1.0 - float(i + 1) / n)
-		Art.place_between(Art.cylinder(head, r0, r1, 1.0, Vector3.ZERO, BONE, 6), points[i], points[i + 1])
-		Art.sphere(head, r0, points[i], BONE, Vector3.ONE, 6)
-
-
 ## Weapons run along -Y from the hand, continuing the forearm, like the hunter's sword.
 func _build_weapon(hand: Node3D, weapon: String) -> void:
 	match weapon:
@@ -237,7 +177,7 @@ func _build_weapon(hand: Node3D, weapon: String) -> void:
 			Art.cylinder(hand, 0.0, 0.058, 0.24, Vector3(0, -1.06, 0), IRON, 4).scale = Vector3(1, 1, 0.4)
 			Art.cylinder(hand, 0.058, 0.03, 0.06, Vector3(0, -0.92, 0), IRON, 4).scale = Vector3(1, 1, 0.4)
 			for k in 3:
-				Art.soft(hand, Vector3(0.035, 0.15, 0.02), Vector3((k - 1) * 0.03, -0.8, 0.03), BANNER, Vector3(0, 0, (k - 1) * 16))
+				Art.soft(hand, Vector3(0.035, 0.15, 0.02), Vector3((k - 1) * 0.03, -0.8, 0.03), CLOTH, Vector3(0, 0, (k - 1) * 16))
 		"axe":
 			_shaft(hand, 0.66)
 			_axe_blade(hand, -0.58, 1.0, 1.2)
@@ -283,7 +223,7 @@ func _build_banner(hand: Node3D) -> void:
 	_cloth = ImmediateMesh.new()
 	var flag := MeshInstance3D.new()
 	flag.mesh = _cloth
-	flag.material_override = Art.mat_double(BANNER)
+	flag.material_override = Art.mat_double(CLOTH)
 	# Added below a plain joint, so baking leaves the moving cloth alone.
 	var holder := _joint(hand, Vector3.ZERO)
 	holder.set_meta("cloth", true)
@@ -292,34 +232,38 @@ func _build_banner(hand: Node3D) -> void:
 	holder.add_child(flag)
 
 
-## Ease the rig toward a pose (see attack_library.gd for the keys; angles in degrees).
-## weight 1 sets it exactly. `lift` raises the body and `tilt` (radians) rocks it sideways.
 func apply_pose(p: Dictionary, weight: float, lift := 0.0, tilt := 0.0) -> void:
-	var lean := deg_to_rad(p.lean)
-	_twist = lerp_angle(_twist, deg_to_rad(p.twist), weight)
+	super(p, weight, lift, tilt)
 	_fling = lerpf(_fling, p.chain, weight)
-	var tall := lerpf(body.scale.y, p.squash, weight)
-	var pitch := lerp_angle(body.rotation.x, lean, weight)
-	var wide := 1.0 / sqrt(tall)
-	body.transform = Transform3D(
-		Basis.from_euler(Vector3(pitch, _twist, tilt)) * Basis.from_scale(Vector3(wide, tall, wide)), Vector3(0, lift, 0))
-	arms[1].rotation = arms[1].rotation.lerp(_radians(p.sx, p.sy, p.sz), weight)
-	elbows[1].rotation.x = lerpf(elbows[1].rotation.x, deg_to_rad(p.el), weight)
-	wrists[1].rotation.x = lerpf(wrists[1].rotation.x, deg_to_rad(p.wx), weight)
-	arms[0].rotation = arms[0].rotation.lerp(_radians(p.lx, p.ly, p.lz), weight)
-	elbows[0].rotation.x = lerpf(elbows[0].rotation.x, deg_to_rad(p.lel), weight)
 	if kind.off == "banner":
 		# Cancel out the arm and body angles, so the pole stays upright.
 		wrists[0].rotation.x = PI + 0.15 - arms[0].rotation.x - elbows[0].rotation.x - body.rotation.x
-	legs[0].rotation.x = lerpf(legs[0].rotation.x, deg_to_rad(p.legl), weight)
-	legs[1].rotation.x = lerpf(legs[1].rotation.x, deg_to_rad(p.legr), weight)
-	mouth.scale = Vector3(1.0, lerpf(mouth.scale.y, p.gape, weight), 1.0)
-	head.rotation.x = -pitch * 0.7
-	head.rotation.z = -tilt
 
 
-func _radians(x: float, y: float, z: float) -> Vector3:
-	return Vector3(deg_to_rad(x), deg_to_rad(y), deg_to_rad(z))
+func move_pose(p: Dictionary, step: float, run: float, t: float, eager: bool) -> void:
+	p.squash += sin(t * 5.0) * 0.02
+	p.lean = -12.0 * run
+	p.gape += 0.12 * sin(t * 3.0)
+	p.sx += step * 23.0 * run
+	p.lx -= step * 34.0 * run
+	p.legl = step * 54.0 * run
+	p.legr = -step * 54.0 * run
+	if eager and run > 0.5:
+		# Charging: weapon waved overhead, yelling.
+		p.sx = 149.0 + step * 14.0
+		p.sz = 20.0 + sin(t * 9.0) * 9.0
+		p.el = 20.0
+		p.wx = 17.0
+		p.gape = 1.1 + 0.25 * sin(t * 16.0)
+
+
+## The head bobbles a little and the ears flap along.
+func fidget(t: float, hop: float, run: float) -> void:
+	head.rotation.x += sin(t * 2.3) * 0.05
+	head.rotation.z += sin(t * 1.7) * 0.08
+	for i in 2:
+		var side := -1.0 if i == 0 else 1.0
+		ears[i].rotation.z = side * (deg_to_rad(-68.0) + sin(t * 4.0 + i) * 0.06 + hop * 5.0 - 0.15 * run)
 
 
 ## Fill in the free arm for goblins that always carry something in it.
@@ -329,12 +273,6 @@ func carry(p: Dictionary) -> Dictionary:
 	elif kind.off == "shield" and is_equal_approx(p.lx, 12.0):
 		p.merge({"lx": 43.0, "ly": -20.0, "lz": -12.0, "lel": 55.0}, true)
 	return p
-
-
-func show_glint(amount: float) -> void:
-	_glint.visible = amount > 0.02
-	if _glint.visible:
-		_glint.scale = Vector3.ONE * amount
 
 
 ## Animate the parts that hang loose: the flail's chain and the banner's cloth.

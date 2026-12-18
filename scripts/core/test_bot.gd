@@ -5,7 +5,7 @@ extends Node
 ##            recovering, keeping enough stamina back for a roll
 ## Prints each round's outcome, then the totals, and quits.
 
-const Goblin = preload("res://scripts/enemies/goblin.gd")
+const Mob = preload("res://scripts/enemies/mob.gd")
 const ROUNDS := 12
 const ROUND_LIMIT := 90.0  # Seconds.
 
@@ -35,12 +35,12 @@ func _physics_process(delta: float) -> void:
 	_time += delta
 	_tick += 1
 	if hunter.health < _last_health:
-		for g in band.goblins:
-			if g.state == Goblin.State.ATTACK and g._landed >= 0 and g.frame() - g.attack.hits[g._landed].to < 3.0:
+		for g in band.mobs:
+			if g.state == Mob.State.ATTACK and g._landed >= 0 and g.frame() - g.attack.hits[g._landed].to < 3.0:
 				_hurt[g.attack.label] = _hurt.get(g.attack.label, 0) + _last_health - hunter.health
 				break
 	_last_health = hunter.health
-	var alive: Array = band.goblins.filter(func(g): return g.is_alive())
+	var alive: Array = band.mobs.filter(func(g): return g.is_alive())
 	if hunter.is_dead() or alive.is_empty() or _time > ROUND_LIMIT:
 		_finish_round(alive.size())
 		return
@@ -60,8 +60,8 @@ func _finish_round(left: int) -> void:
 	if _round >= ROUNDS:
 		print("BOT %s won %d of %d, damage taken by attack: %s" % [style, _wins, ROUNDS, _hurt])
 		get_tree().quit()
-	for g in band.goblins:
-		g._rng.seed = _seed * 1000 + _round * 100 + g.kind_index
+	for g in band.mobs:
+		g._rng.seed = _seed * 1000 + _round * 100 + g.kind_index + g.number * 17
 	hunter.revive(Vector3(-13.5, 0.6, 11.5))
 	band.gather(band.camps[0])
 
@@ -75,8 +75,10 @@ func _nearest(list: Array) -> Node3D:
 
 
 func _to(g: Node3D) -> Vector3:
-	var v := g.global_position - hunter.global_position
-	return Vector3(v.x, 0.0, v.z)
+	# To the hide of big ones, as if it were a goblin standing there.
+	var v: Vector3 = g.nearest(hunter.global_position) - hunter.global_position
+	v.y = 0.0
+	return v.normalized() * maxf(v.length() - g.kind.girth, 0.05)
 
 
 func _mash(alive: Array) -> void:
@@ -89,7 +91,7 @@ func _mash(alive: Array) -> void:
 func _careful(alive: Array) -> void:
 	# React to a swing about to land nearby, with a human-ish delay and some misses.
 	for g in alive:
-		if g.state != Goblin.State.ATTACK:
+		if g.state != Mob.State.ATTACK:
 			continue
 		for i in g.attack.hits.size():
 			var key := "%d_%d_%d" % [g.get_instance_id(), int(_tick - g.frame()), i]
@@ -104,9 +106,9 @@ func _careful(alive: Array) -> void:
 					hunter.test_dir = _to(g).normalized().rotated(Vector3.UP, 0.8)
 					hunter.request_roll()
 					return
-	var open := alive.filter(func(g): return g.state == Goblin.State.HURT \
-		or (g.state == Goblin.State.ATTACK and g.frame() > g.attack.hits[-1].to))
-	var threats := alive.filter(func(g): return g.state == Goblin.State.ATTACK and g.frame() <= g.attack.hits[-1].to)
+	var open := alive.filter(func(g): return g.state == Mob.State.HURT \
+		or (g.state == Mob.State.ATTACK and g.frame() > g.attack.hits[-1].to))
+	var threats := alive.filter(func(g): return g.state == Mob.State.ATTACK and g.frame() <= g.attack.hits[-1].to)
 	if not open.is_empty() and hunter.stamina > 45.0:
 		var g := _nearest(open)
 		var to := _to(g)
