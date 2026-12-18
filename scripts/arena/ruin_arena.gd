@@ -12,6 +12,9 @@ const PINE := Color(0.14, 0.22, 0.19)
 const BARK := Color(0.24, 0.19, 0.16)
 const FIRE := Color(1.0, 0.55, 0.22)
 
+## Radius of the column ring in metres; the ground is level inside it.
+const RING_RADIUS := 19.0
+
 ## Horizontal direction toward the camera; keep that side low so it never blocks the view.
 var camera_dir := Vector2(sin(deg_to_rad(35.0)), cos(deg_to_rad(35.0)))
 
@@ -26,7 +29,7 @@ func _ready() -> void:
 	_build_ground()
 	_build_paving()
 	_build_columns()
-	_build_statue(Vector3(-9.0, 0.0, -18.0))
+	_build_statue(Vector3(-12.0, 0.0, -23.0))
 	_build_trees()
 	_build_rocks()
 	_build_mountains()
@@ -56,8 +59,8 @@ func height_at(x: float, z: float) -> float:
 	var r := Vector2(x, z).length()
 	var bumps := noise.get_noise_2d(x, z) * 1.2
 	var lift := clampf(1.0 - near_side(x, z) * 1.3, 0.12, 1.0)
-	var hills := smoothstep(15.0, 40.0, r) * (9.0 + noise.get_noise_2d(x * 0.5 + 100.0, z * 0.5) * 7.0) * lift
-	var flat := 1.0 - smoothstep(11.0, 16.0, r)
+	var hills := smoothstep(22.0, 47.0, r) * (9.0 + noise.get_noise_2d(x * 0.5 + 100.0, z * 0.5) * 7.0) * lift
+	var flat := 1.0 - smoothstep(18.0, 23.0, r)
 	return lerpf(bumps + hills, -0.1, flat)
 
 
@@ -114,8 +117,8 @@ func _build_columns() -> void:
 	var count := 12
 	for i in count:
 		var a := TAU * i / count + 0.13
-		var x := cos(a) * 13.5
-		var z := sin(a) * 13.5
+		var x := cos(a) * RING_RADIUS
+		var z := sin(a) * RING_RADIUS
 		var base := Vector3(x, height_at(x, z), z)
 		var roll := rng.randf()
 		if near_side(x, z) > 0.2:
@@ -189,7 +192,7 @@ func _build_trees() -> void:
 	var placed := 0
 	while placed < 70:
 		var a := rng.randf() * TAU
-		var r := rng.randf_range(19.0, 55.0)
+		var r := rng.randf_range(26.0, 60.0)
 		var x := cos(a) * r
 		var z := sin(a) * r
 		if near_side(x, z) > 0.1 and r < 45.0:
@@ -210,7 +213,7 @@ func _pine(base: Vector3, s: float) -> void:
 func _build_rocks() -> void:
 	for i in 30:
 		var a := rng.randf() * TAU
-		var r := rng.randf_range(12.0, 34.0)
+		var r := rng.randf_range(21.0, 40.0)
 		var x := cos(a) * r
 		var z := sin(a) * r
 		var s := rng.randf_range(0.5, 2.2)

@@ -33,11 +33,14 @@ const RUN_HOLD := {"sx": -0.3, "sy": 0.0, "sz": 0.2, "el": 0.3, "wx": -1.0, "wz"
 ## cancel: from this point a buffered press starts `next`. lunge: peak forward speed
 ## (m/s) over lunge_win; carry: speed starts at the peak and falls (keeps run momentum).
 ## hop: upward velocity at the start.
+## stagger: multiplier on stagger damage (default 1), see scripts/combat/stagger.gd.
+## cost: stamina spent. damage and force (knockback, m/s); arc: how far off the facing direction
+## the swing still hits, as a cosine (-1 = all around).
 const MOVES := {
 	# Running attack: leap forward, sword rises overhead, then a big downward arc.
 	"run": {
-		"dur": 0.55, "active": [0.35, 0.68], "cancel": 0.62, "next": "slash2",
-		"lunge": 8.5, "lunge_win": [0.0, 0.75], "carry": true, "hop": 4.2,
+		"dur": 0.78, "active": [0.35, 0.68], "cancel": 0.82, "next": "slash2", "cost": 28.0,
+		"lunge": 6.4, "lunge_win": [0.0, 0.75], "carry": true, "hop": 4.2, "damage": 30, "stagger": 1.45, "force": 5.5,
 		"keys": [
 			[0.0, {"lean": -0.4, "sx": -0.3, "el": 0.3, "wx": -1.0, "legl": 0.4, "legr": -0.4}],
 			[0.3, {"lean": 0.15, "twist": -0.2, "sx": 2.9, "sz": 0.2, "el": 0.6, "wx": 1.2,
@@ -51,8 +54,8 @@ const MOVES := {
 	},
 	# Combo 1: horizontal slash from right to left.
 	"slash1": {
-		"dur": 0.34, "active": [0.3, 0.62], "cancel": 0.55, "next": "slash2",
-		"lunge": 3.0, "lunge_win": [0.15, 0.55],
+		"dur": 0.54, "active": [0.3, 0.62], "cancel": 0.72, "next": "slash2", "cost": 18.0,
+		"lunge": 2.4, "lunge_win": [0.15, 0.55], "damage": 18,
 		"keys": [
 			[0.0, {"twist": -0.2}],
 			[0.22, {"twist": -0.75, "lean": -0.05, "sx": 1.25, "sy": -1.1, "sz": 0.35, "el": 0.5, "wx": 0.5,
@@ -65,8 +68,8 @@ const MOVES := {
 	},
 	# Combo 2: backhand slash from left to right.
 	"slash2": {
-		"dur": 0.34, "active": [0.3, 0.62], "cancel": 0.55, "next": "slash3",
-		"lunge": 3.0, "lunge_win": [0.15, 0.55],
+		"dur": 0.54, "active": [0.3, 0.62], "cancel": 0.72, "next": "slash3", "cost": 18.0,
+		"lunge": 2.4, "lunge_win": [0.15, 0.55], "damage": 18,
 		"keys": [
 			[0.0, {"twist": 0.6, "sx": 1.3, "sy": 1.4, "el": 0.5, "wx": 0.5}],
 			[0.22, {"twist": 0.85, "lean": -0.05, "sx": 1.2, "sy": 1.6, "el": 0.8, "wx": 0.7}],
@@ -78,8 +81,8 @@ const MOVES := {
 	},
 	# Combo 3: rising diagonal slash from low left to high right.
 	"slash3": {
-		"dur": 0.4, "active": [0.32, 0.65], "cancel": 0.6, "next": "spin",
-		"lunge": 3.5, "lunge_win": [0.2, 0.6],
+		"dur": 0.62, "active": [0.32, 0.65], "cancel": 0.78, "next": "spin", "cost": 22.0,
+		"lunge": 2.6, "lunge_win": [0.2, 0.6], "damage": 24, "stagger": 1.25,
 		"keys": [
 			[0.0, {"twist": -0.4, "sx": 1.2, "sy": -0.8}],
 			[0.25, {"twist": 0.45, "lean": -0.35, "drop": -0.16, "sx": 0.2, "sy": 0.8, "sz": 0.0, "el": 0.2, "wx": 0.4,
@@ -92,8 +95,8 @@ const MOVES := {
 	},
 	# Combo 4 (finisher): a full spinning slash with a small hop.
 	"spin": {
-		"dur": 0.6, "active": [0.22, 0.62], "cancel": 1.1, "next": "",
-		"lunge": 4.0, "lunge_win": [0.1, 0.6], "hop": 3.0,
+		"dur": 0.9, "active": [0.22, 0.62], "cancel": 1.1, "next": "", "cost": 32.0,
+		"lunge": 2.9, "lunge_win": [0.1, 0.6], "hop": 3.0, "damage": 40, "stagger": 2.1, "force": 6.5, "arc": -1.0,
 		"keys": [
 			[0.0, {}],
 			[0.2, {"twist": 0.9, "lean": -0.2, "drop": -0.14, "sx": 1.4, "sy": 1.3, "el": 0.6, "wx": 0.5,

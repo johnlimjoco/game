@@ -158,3 +158,88 @@ static func _add(parent: Node, mesh: Mesh, pos: Vector3, color: Color, rot_deg: 
 	mi.rotation_degrees = rot_deg
 	parent.add_child(mi)
 	return mi
+
+
+## Merge every mesh under `node` into a single mesh with vertex colors, so a character
+## made of many small parts costs one draw call per moving joint. Nodes tagged with the
+## "joint" meta (and everything below them) are left alone, so they can still move.
+static func bake(node: Node3D) -> MeshInstance3D:
+	var parts: Array[MeshInstance3D] = []
+	_collect_parts(node, parts)
+	if parts.is_empty():
+		return null
+	var verts := PackedVector3Array()
+	var normals := PackedVector3Array()
+	var colors := PackedColorArray()
+	var indices := PackedInt32Array()
+	for part in parts:
+		var xf := part.transform
+		var up := part.get_parent() as Node3D
+		while up != node:
+			xf = up.transform * xf
+			up = up.get_parent() as Node3D
+		var normal_basis := xf.basis.inverse().transposed()
+		# Vertex colors are read as linear, material colors as sRGB.
+		var color: Color = part.material_override.albedo_color.srgb_to_linear()
+		var first := verts.size()
+		var arrays := part.mesh.surface_get_arrays(0)
+		for v in arrays[Mesh.ARRAY_VERTEX]:
+			verts.append(xf * v)
+			colors.append(color)
+		for n in arrays[Mesh.ARRAY_NORMAL]:
+			normals.append((normal_basis * n).normalized())
+		for i in arrays[Mesh.ARRAY_INDEX]:
+			indices.append(first + i)
+	for part in parts:
+		part.free()
+	var out := []
+	out.resize(Mesh.ARRAY_MAX)
+	out[Mesh.ARRAY_VERTEX] = verts
+	out[Mesh.ARRAY_NORMAL] = normals
+	out[Mesh.ARRAY_COLOR] = colors
+	out[Mesh.ARRAY_INDEX] = indices
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, out)
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	if not _cache.has("vertex_color"):
+		_cache["vertex_color"] = mat_vertex_color()
+	mi.material_override = _cache["vertex_color"]
+	node.add_child(mi)
+	return mi
+
+
+static func _collect_parts(node: Node, parts: Array[MeshInstance3D]) -> void:
+	for child in node.get_children():
+		if child.has_meta("joint"):
+			continue
+		if child is MeshInstance3D:
+			parts.append(child)
+		_collect_parts(child, parts)
+
+
+## Tint every mesh under a node (hit flashes); pass a transparent color to clear it.
+static func tint(node: Node, color: Color) -> void:
+	var overlay: StandardMaterial3D = null
+	if color.a > 0.0:
+		overlay = StandardMaterial3D.new()
+		overlay.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		overlay.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		overlay.albedo_color = color
+	for mi: MeshInstance3D in node.find_children("*", "MeshInstance3D", true, false):
+		mi.material_overlay = overlay
+
+
+## A burst of little balls that fly apart and shrink away: hit sparks and death smoke.
+static func puff(parent: Node, at: Vector3, color: Color, count: int, size: float, spread: float) -> void:
+	for i in count:
+		var angle := TAU * i / count + randf() * 0.6
+		var ball := sphere(parent, size * randf_range(0.6, 1.1), at, color, Vector3.ONE, 6)
+		ball.top_level = true
+		ball.global_position = at
+		ball.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
+		var out := Vector3(cos(angle), randf_range(0.1, 1.0), sin(angle)) * spread * randf_range(0.6, 1.0)
+		var tween := ball.create_tween().set_parallel()
+		tween.tween_property(ball, "global_position", at + out, 0.4).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)
+		tween.tween_property(ball, "scale", Vector3.ONE * 0.01, 0.4).set_ease(Tween.EASE_IN)
+		tween.chain().tween_callback(ball.queue_free)

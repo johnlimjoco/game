@@ -4,6 +4,8 @@ extends Camera3D
 ## who stays centered on screen.
 
 @export var target: Node3D
+## The hunter swings where this camera faces (the fixed overhead one can't be aimed).
+@export var aims_attacks := true
 @export var distance := 6.0
 @export var pivot_height := 0.8  # Mid-body, so the hunter sits at screen center.
 @export var shoulder_offset := 0.0

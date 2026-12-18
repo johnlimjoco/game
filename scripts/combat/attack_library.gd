@@ -1,0 +1,238 @@
+extends RefCounted
+## Monster attacks, loaded from data/*.json so they can be tuned without touching code.
+## Everything is measured in frames (60 per second), degrees and meters.
+##
+## A monster: health, poise (stagger damage it takes before being knocked back) and
+## weapon_weight (heavier weapons do more stagger damage; see stagger.gd).
+##
+## An attack:
+##   label, frames      display name and total length
+##   range              [min, max] distance to the hunter at which it may start
+##   track_until        frame at which the monster stops turning to follow the hunter
+##   cooldown           optional: seconds before the same monster may use it again
+##   lead               optional: seconds ahead of a moving hunter to aim
+##   steer              optional: degrees per second a charge can bend once under way
+##   armor              optional [from, to] extra frames in which hits don't interrupt it
+##   lunge              forward moves: from/to frames and meters covered
+##   hop                optional jump: from/to frames and height
+##   hits               live windows: from/to frames, damage, reach (m), arc (degrees to
+##                      each side of straight ahead), knockback (m/s), stagger (optional
+##                      multiplier on stagger damage, default 1)
+##   keys               named key poses: frame, ease into it (smooth, in, out, linear), pose
+##
+## Pose angles (degrees; anything left out uses GUARD):
+##   sx sy sz / lx ly lz   weapon arm / free arm: x raises forward, y swings to the left, z out
+##   el wx / lel           elbow bend, wrist tilt / free elbow bend
+##   lean twist            body pitch (negative = forward) and turn (positive = left)
+##   squash                1 = normal, less = crouched, more = stretched
+##   legl legr             legs, positive = forward
+##   gape                  how open the mouth is;  chain: 1 = flail chain flung out straight
+##   run                   1 = legs run in step with the ground covered (for charges)
+
+const Stagger = preload("res://scripts/combat/stagger.gd")
+
+const FPS := 60.0
+## Frames before the first hit at which the weapon glints.
+const GLINT_LEAD := 16.0
+const PATH := "res://data/goblin_attacks.json"
+
+const GUARD := {
+	"sx": 26.0, "sy": 0.0, "sz": 17.0, "el": 46.0, "wx": 63.0,
+	"lx": 12.0, "ly": 0.0, "lz": -20.0, "lel": 34.0,
+	"lean": 0.0, "twist": 0.0, "squash": 1.0,
+	"legl": 0.0, "legr": 0.0, "gape": 0.65, "chain": 0.0, "run": 0.0,
+}
+const EASES := ["smooth", "in", "out", "linear"]
+
+static var _data := {}
+
+
+static func data() -> Dictionary:
+	if _data.is_empty():
+		reload()
+	return _data
+
+
+## Re-read the file. Keeps the previous data if the file is broken mid-edit.
+static func reload() -> bool:
+	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(PATH))
+	if not parsed is Dictionary:
+		push_warning("Couldn't read %s; keeping the attacks already loaded." % PATH)
+		return false
+	_data = parsed
+	return true
+
+
+static func monster(id: String) -> Dictionary:
+	return data()[id]
+
+
+static func attack(monster_id: String, attack_id: String) -> Dictionary:
+	return data()[monster_id].attacks[attack_id]
+
+
+## Full pose (degrees) at a frame, eased between the key poses around it.
+static func sample(move: Dictionary, frame: float) -> Dictionary:
+	var keys: Array = move.keys
+	var a: Dictionary = keys[0]
+	var b: Dictionary = keys[keys.size() - 1]
+	for i in range(1, keys.size()):
+		if frame <= keys[i].frame:
+			a = keys[i - 1]
+			b = keys[i]
+			break
+	var u := clampf((frame - a.frame) / maxf(b.frame - a.frame, 0.001), 0.0, 1.0)
+	match b.get("ease", "smooth"):
+		"in": u = u * u
+		"out": u = 1.0 - (1.0 - u) * (1.0 - u)
+		"smooth": u = smoothstep(0.0, 1.0, u)
+	var out := {}
+	for k in GUARD:
+		out[k] = lerpf(_value(move, a, k), _value(move, b, k), u)
+	var stride: float = sin(travel(move, frame).x * 4.6) * 58.0 * out.run
+	out.legl += stride
+	out.legr -= stride
+	return out
+
+
+static func _value(move: Dictionary, key: Dictionary, k: String) -> float:
+	# Spinning attacks finish a whole number of turns round, rather than unwinding.
+	if k == "twist" and key.frame >= move.frames:
+		return move.get("end_twist", 0.0)
+	return key.pose.get(k, GUARD[k])
+
+
+## Forward speed (m/s) at a frame.
+static func lunge_speed(move: Dictionary, frame: float) -> float:
+	for l in move.get("lunge", []):
+		if frame >= l.from and frame < l.to:
+			return l.meters / (l.to - l.from) * FPS
+	return 0.0
+
+
+## Where the attack has carried the monster by a frame: x = meters forward, y = height.
+static func travel(move: Dictionary, frame: float) -> Vector2:
+	var out := Vector2.ZERO
+	for l in move.get("lunge", []):
+		out.x += l.meters * clampf((frame - l.from) / (l.to - l.from), 0.0, 1.0)
+	if move.has("hop"):
+		var u := clampf((frame - move.hop.from) / (move.hop.to - move.hop.from), 0.0, 1.0)
+		out.y = move.hop.height * 4.0 * u * (1.0 - u)
+	return out
+
+
+## Index of the hit window that is live at a frame, or -1.
+static func live_hit(move: Dictionary, frame: float) -> int:
+	for i in move.hits.size():
+		if frame >= move.hits[i].from and frame <= move.hits[i].to:
+			return i
+	return -1
+
+
+## Whether the monster is committed and shrugs off most stagger damage. Always true from the
+## glint until the last hit has passed: by then, dodging is nearly always the answer.
+static func armored(move: Dictionary, frame: float) -> bool:
+	if frame >= windup(move) - GLINT_LEAD and frame <= move.hits[-1].to:
+		return true
+	return move.has("armor") and frame >= move.armor[0] and frame <= move.armor[1]
+
+
+## Frames from the start of the attack until its first hit can land.
+static func windup(move: Dictionary) -> float:
+	return move.hits[0].from
+
+
+## Poise a hit wears away: from the weapon's weight and the length of the wind-up.
+static func stagger(monster_id: String, move: Dictionary, hit_index := 0) -> float:
+	return Stagger.damage(monster(monster_id).get("weapon_weight", 20.0), windup(move) / FPS,
+		move.hits[hit_index].get("stagger", 1.0))
+
+
+## Stretch or shrink the wind-up. The strike itself keeps its speed and slides along,
+## together with everything after it.
+static func set_windup(move: Dictionary, frames: float) -> void:
+	var shift := frames - windup(move)
+	var hold := 1.0  # The last pose before the strike begins.
+	for i in range(1, move.keys.size()):
+		if move.keys[i].get("ease", "smooth") in ["in", "out"]:
+			hold = move.keys[i - 1].frame
+			break
+	shift = maxf(shift, 6.0 - hold)
+	_retime(move, func(f: float) -> float:
+		return roundf(f * (hold + shift) / hold) if f <= hold else f + shift)
+
+
+## Frames after the last hit during which the monster is open to attack.
+static func recovery(move: Dictionary) -> float:
+	return move.frames - move.hits[-1].to
+
+
+static func set_recovery(move: Dictionary, frames: float) -> void:
+	var last: float = move.hits[-1].to
+	var ratio := maxf(frames, 10.0) / recovery(move)
+	_retime(move, func(f: float) -> float:
+		return f if f <= last else roundf(last + (f - last) * ratio))
+
+
+## Pass every frame number in the attack through a function.
+static func _retime(move: Dictionary, to: Callable) -> void:
+	move.frames = to.call(float(move.frames))
+	move.track_until = to.call(float(move.track_until))
+	if move.has("armor"):
+		move.armor = move.armor.map(func(f: float) -> float: return to.call(f))
+	for key in move.keys:
+		key.frame = to.call(float(key.frame))
+	for span in move.hits + move.get("lunge", []) + ([move.hop] if move.has("hop") else []):
+		span.from = to.call(float(span.from))
+		span.to = to.call(float(span.to))
+
+
+## The weapon glints just before each hit: 0 = dark, 1 = brightest.
+static func glint(move: Dictionary, frame: float) -> float:
+	var due := windup(move) - frame
+	return maxf(1.0 - absf(due - GLINT_LEAD) / 6.0, 0.0)
+
+
+## Write everything back, one key pose or hit per line so it stays readable.
+static func save() -> void:
+	var out := PackedStringArray(["{"])
+	var monsters: Array = _data.keys()
+	for m in monsters:
+		var v: Dictionary = _data[m]
+		out.append('  "%s": {' % m)
+		out.append('    "health": %s, "poise": %s, "weapon_weight": %s,' % [
+			_json(v.health), _json(v.poise), _json(v.get("weapon_weight", 20.0))])
+		out.append('    "attacks": {')
+		var ids: Array = v.attacks.keys()
+		for id in ids:
+			out.append('      "%s": {' % id)
+			var fields: Array = v.attacks[id].keys()
+			for f in fields:
+				var value: Variant = v.attacks[id][f]
+				var comma := "" if f == fields[-1] else ","
+				if f in ["keys", "hits", "lunge"]:
+					out.append('        "%s": [' % f)
+					for i in value.size():
+						out.append("          " + _json(value[i]) + ("," if i < value.size() - 1 else ""))
+					out.append("        ]" + comma)
+				else:
+					out.append('        "%s": %s%s' % [f, _json(value), comma])
+			out.append("      }" + ("" if id == ids[-1] else ","))
+		out.append("    }")
+		out.append("  }" + ("" if m == monsters[-1] else ","))
+	out.append("}")
+	var file := FileAccess.open(PATH, FileAccess.WRITE)
+	file.store_string("\n".join(out) + "\n")
+
+
+static func _json(v: Variant) -> String:
+	if v is float:
+		return str(int(v)) if is_equal_approx(v, roundf(v)) else str(snappedf(v, 0.01))
+	if v is Array:
+		return "[" + ", ".join(v.map(_json)) + "]"
+	if v is Dictionary:
+		var parts := PackedStringArray()
+		for k in v:
+			parts.append('"%s": %s' % [k, _json(v[k])])
+		return "{" + ", ".join(parts) + "}"
+	return JSON.stringify(v)

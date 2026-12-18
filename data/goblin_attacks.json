@@ -1,0 +1,299 @@
+{
+  "mauler": {
+    "health": 95, "poise": 45, "weapon_weight": 30,
+    "attacks": {
+      "mace_slam": {
+        "label": "Mace slam",
+        "frames": 129,
+        "range": [0, 2],
+        "track_until": 52,
+        "armor": [26, 70],
+        "lunge": [
+          {"from": 61, "to": 69, "meters": 0.9}
+        ],
+        "hits": [
+          {"from": 64, "to": 70, "damage": 45, "reach": 1.45, "arc": 45, "knockback": 8}
+        ],
+        "keys": [
+          {"frame": 0, "name": "ready", "ease": "smooth", "pose": {}},
+          {"frame": 26, "name": "lift", "ease": "smooth", "pose": {"sx": 150, "el": 50, "wx": 20, "lean": 8}},
+          {"frame": 49, "name": "rear back", "ease": "smooth", "pose": {"sx": 200, "el": 60, "wx": 10, "lean": 22, "squash": 0.88, "legl": 20, "legr": -25, "gape": 0.3, "twist": -10}},
+          {"frame": 62, "name": "hang", "ease": "smooth", "pose": {"sx": 204, "el": 62, "wx": 10, "lean": 25, "squash": 0.86, "legl": 22, "legr": -25, "gape": 0.3, "twist": -12}},
+          {"frame": 68, "name": "slam", "ease": "in", "pose": {"sx": 45, "el": 5, "wx": 76, "lean": -38, "squash": 0.97, "legl": 40, "legr": -30, "gape": 1.6}},
+          {"frame": 75, "name": "impact", "ease": "out", "pose": {"sx": 45, "el": 5, "wx": 100, "lean": -44, "squash": 0.84, "legl": 40, "legr": -30, "gape": 1.5}},
+          {"frame": 105, "name": "stuck", "ease": "smooth", "pose": {"sx": 42, "el": 18, "wx": 60, "lean": -32, "squash": 0.9, "legl": 25, "legr": -20, "gape": 0.9}},
+          {"frame": 129, "name": "ready", "ease": "smooth", "pose": {}}
+        ]
+      },
+      "shield_bash": {
+        "label": "Shield bash",
+        "frames": 86,
+        "range": [0, 1.6],
+        "track_until": 37,
+        "lunge": [
+          {"from": 41, "to": 51, "meters": 1.1}
+        ],
+        "hits": [
+          {"from": 46, "to": 52, "damage": 22, "reach": 1.15, "arc": 50, "knockback": 10, "stagger": 0.8}
+        ],
+        "keys": [
+          {"frame": 0, "name": "ready", "ease": "smooth", "pose": {}},
+          {"frame": 29, "name": "coil", "ease": "smooth", "pose": {"lx": 10, "ly": 40, "lel": 95, "twist": 40, "lean": 6, "squash": 0.9}},
+          {"frame": 43, "name": "hold", "ease": "smooth", "pose": {"lx": 8, "ly": 42, "lel": 98, "twist": 44, "lean": 8, "squash": 0.88}},
+          {"frame": 49, "name": "bash", "ease": "in", "pose": {"lx": 80, "ly": 0, "lel": 8, "twist": -25, "lean": -25, "legl": 35, "legr": -30, "gape": 1.4}},
+          {"frame": 64, "name": "over-extended", "ease": "smooth", "pose": {"lx": 75, "ly": 0, "lel": 15, "twist": -20, "lean": -28, "legl": 30, "legr": -25}},
+          {"frame": 86, "name": "ready", "ease": "smooth", "pose": {}}
+        ]
+      }
+    }
+  },
+  "greybeard": {
+    "health": 75, "poise": 30, "weapon_weight": 22,
+    "attacks": {
+      "flail_sweep": {
+        "label": "Flail sweep (two spins)",
+        "frames": 136,
+        "range": [0, 1.9],
+        "track_until": 53,
+        "end_twist": 720,
+        "lunge": [
+          {"from": 60, "to": 92, "meters": 1.2}
+        ],
+        "hits": [
+          {"from": 62, "to": 74, "damage": 28, "reach": 1.5, "arc": 180, "knockback": 6},
+          {"from": 80, "to": 92, "damage": 28, "reach": 1.5, "arc": 180, "knockback": 6}
+        ],
+        "keys": [
+          {"frame": 0, "name": "ready", "ease": "smooth", "pose": {}},
+          {"frame": 25, "name": "wind up", "ease": "smooth", "pose": {"twist": -60, "sx": 80, "sy": -60, "el": 20, "wx": 10, "lean": 5, "squash": 0.92}},
+          {"frame": 56, "name": "wind deeper", "ease": "smooth", "pose": {"twist": -105, "sx": 80, "sy": -75, "el": 25, "wx": 10, "lean": 8, "squash": 0.84, "gape": 0.3}},
+          {"frame": 75, "name": "first spin", "ease": "in", "pose": {"twist": 240, "sx": 88, "sy": -20, "el": 0, "wx": 0, "chain": 1, "lx": 85, "lz": -70, "lean": -6, "gape": 1.5}},
+          {"frame": 94, "name": "second spin", "ease": "linear", "pose": {"twist": 620, "sx": 88, "sy": -10, "el": 0, "wx": 0, "chain": 1, "lx": 85, "lz": -70, "lean": -10, "gape": 1.5}},
+          {"frame": 112, "name": "dizzy", "ease": "out", "pose": {"twist": 735, "sx": 40, "el": 20, "wx": 26, "lean": -18, "squash": 0.92, "gape": 1}},
+          {"frame": 136, "name": "ready", "ease": "smooth", "pose": {}}
+        ]
+      },
+      "flail_lash": {
+        "label": "Flail lash",
+        "frames": 111,
+        "range": [1, 2.5],
+        "track_until": 52,
+        "lunge": [
+          {"from": 58, "to": 66, "meters": 0.9}
+        ],
+        "hits": [
+          {"from": 62, "to": 68, "damage": 36, "reach": 1.65, "arc": 25, "knockback": 7}
+        ],
+        "keys": [
+          {"frame": 0, "name": "ready", "ease": "smooth", "pose": {}},
+          {"frame": 27, "name": "swing up", "ease": "smooth", "pose": {"sx": 170, "el": 40, "wx": 0, "lean": 6}},
+          {"frame": 57, "name": "whirl", "ease": "smooth", "pose": {"sx": 205, "el": 20, "wx": 0, "chain": 1, "lean": 18, "squash": 0.9, "legl": 20, "legr": -20, "gape": 0.3}},
+          {"frame": 66, "name": "lash", "ease": "in", "pose": {"sx": 75, "el": 0, "wx": 23, "chain": 1, "lean": -30, "legl": 35, "legr": -30, "gape": 1.6}},
+          {"frame": 79, "name": "follow through", "ease": "out", "pose": {"sx": 36, "el": 10, "wx": 88, "lean": -38, "squash": 0.9}},
+          {"frame": 95, "name": "haul back", "ease": "smooth", "pose": {"sx": 25, "el": 25, "wx": 38, "lean": -20}},
+          {"frame": 111, "name": "ready", "ease": "smooth", "pose": {}}
+        ]
+      }
+    }
+  },
+  "sneak": {
+    "health": 45, "poise": 10, "weapon_weight": 9,
+    "attacks": {
+      "double_slash": {
+        "label": "Double slash",
+        "frames": 88,
+        "range": [0, 1.5],
+        "track_until": 35,
+        "lunge": [
+          {"from": 22, "to": 30, "meters": 0.6},
+          {"from": 39, "to": 46, "meters": 0.6}
+        ],
+        "hits": [
+          {"from": 26, "to": 31, "damage": 18, "reach": 1.15, "arc": 55, "knockback": 3},
+          {"from": 42, "to": 47, "damage": 18, "reach": 1.15, "arc": 55, "knockback": 5}
+        ],
+        "keys": [
+          {"frame": 0, "name": "ready", "ease": "smooth", "pose": {}},
+          {"frame": 16, "name": "cock right", "ease": "smooth", "pose": {"twist": -40, "sx": 90, "sy": -70, "el": 40, "wx": 10, "squash": 0.92}},
+          {"frame": 24, "name": "hold", "ease": "smooth", "pose": {"twist": -44, "sx": 90, "sy": -74, "el": 44, "wx": 10, "squash": 0.9}},
+          {"frame": 30, "name": "first cut", "ease": "in", "pose": {"twist": 35, "sx": 85, "sy": 50, "el": 5, "wx": 10, "lean": -12, "legl": 30, "legr": -25, "gape": 1.3}},
+          {"frame": 37, "name": "cock left", "ease": "smooth", "pose": {"twist": 48, "sx": 90, "sy": 70, "el": 40, "wx": 10, "lean": -6}},
+          {"frame": 46, "name": "second cut", "ease": "in", "pose": {"twist": -35, "sx": 85, "sy": -50, "el": 5, "wx": 10, "lean": -16, "legl": -25, "legr": 30, "gape": 1.4}},
+          {"frame": 64, "name": "wobble", "ease": "smooth", "pose": {"twist": -30, "sx": 30, "sy": -20, "el": 20, "lean": -20, "squash": 0.93}},
+          {"frame": 88, "name": "ready", "ease": "smooth", "pose": {}}
+        ]
+      },
+      "pounce": {
+        "label": "Pounce",
+        "frames": 114,
+        "range": [2.3, 4],
+        "track_until": 45,
+        "hop": {"from": 50, "to": 72, "height": 0.8},
+        "lunge": [
+          {"from": 50, "to": 72, "meters": 3}
+        ],
+        "hits": [
+          {"from": 60, "to": 74, "damage": 30, "reach": 1, "arc": 60, "knockback": 7}
+        ],
+        "keys": [
+          {"frame": 0, "name": "ready", "ease": "smooth", "pose": {}},
+          {"frame": 25, "name": "crouch", "ease": "smooth", "pose": {"sx": 40, "el": 60, "lean": -15, "squash": 0.72, "gape": 0.3}},
+          {"frame": 48, "name": "coil", "ease": "smooth", "pose": {"sx": 20, "el": 70, "lean": -22, "squash": 0.66, "gape": 0.3}},
+          {"frame": 58, "name": "launch", "ease": "out", "pose": {"sx": 190, "el": 20, "wx": 10, "lx": 160, "lz": -20, "lean": -20, "squash": 1.14, "legl": -30, "legr": -45, "gape": 1.5}},
+          {"frame": 72, "name": "stab down", "ease": "in", "pose": {"sx": 60, "el": 0, "wx": 84, "lx": 60, "lean": -48, "legl": 20, "legr": -20, "gape": 1.5}},
+          {"frame": 80, "name": "face-plant", "ease": "out", "pose": {"sx": 85, "el": 0, "wx": 117, "lx": 100, "lean": -66, "squash": 0.85}},
+          {"frame": 100, "name": "pick up", "ease": "smooth", "pose": {"sx": 40, "lx": 40, "lean": -35, "squash": 0.85, "wx": 37}},
+          {"frame": 114, "name": "ready", "ease": "smooth", "pose": {}}
+        ]
+      }
+    }
+  },
+  "bearer": {
+    "health": 65, "poise": 25, "weapon_weight": 18,
+    "attacks": {
+      "sword_thrust": {
+        "label": "Sword thrust",
+        "frames": 75,
+        "range": [0.8, 2.3],
+        "track_until": 20,
+        "lunge": [
+          {"from": 24, "to": 32, "meters": 1.2}
+        ],
+        "hits": [
+          {"from": 27, "to": 34, "damage": 30, "reach": 1.4, "arc": 20, "knockback": 6}
+        ],
+        "keys": [
+          {"frame": 0, "name": "ready", "ease": "smooth", "pose": {}},
+          {"frame": 12, "name": "draw back", "ease": "smooth", "pose": {"sx": -35, "el": 85, "wx": 40, "twist": -35, "lean": 4}},
+          {"frame": 23, "name": "aim", "ease": "smooth", "pose": {"sx": -48, "el": 95, "wx": 43, "twist": -48, "lean": 6, "squash": 0.9, "gape": 0.3}},
+          {"frame": 30, "name": "thrust", "ease": "in", "pose": {"sx": 88, "el": 0, "wx": 18, "twist": 25, "lean": -20, "legl": 40, "legr": -35, "gape": 1.5}},
+          {"frame": 47, "name": "over-reach", "ease": "smooth", "pose": {"sx": 75, "el": 5, "wx": 26, "twist": 20, "lean": -30, "legl": 35, "legr": -30}},
+          {"frame": 75, "name": "ready", "ease": "smooth", "pose": {}}
+        ]
+      },
+      "wild_chop": {
+        "label": "Wild chop",
+        "frames": 107,
+        "range": [0, 1.7],
+        "track_until": 45,
+        "lunge": [
+          {"from": 50, "to": 59, "meters": 0.7}
+        ],
+        "hits": [
+          {"from": 54, "to": 60, "damage": 34, "reach": 1.25, "arc": 45, "knockback": 6}
+        ],
+        "keys": [
+          {"frame": 0, "name": "ready", "ease": "smooth", "pose": {}},
+          {"frame": 24, "name": "raise", "ease": "smooth", "pose": {"sx": 150, "sz": 25, "el": 50, "wx": 15, "lean": 6}},
+          {"frame": 50, "name": "hang", "ease": "smooth", "pose": {"sx": 195, "sz": 25, "el": 60, "wx": 10, "lean": 18, "squash": 0.9, "legl": 20, "legr": -20, "gape": 0.3}},
+          {"frame": 58, "name": "chop", "ease": "in", "pose": {"sx": 45, "el": 5, "wx": 67, "lean": -34, "legl": 35, "legr": -30, "gape": 1.5}},
+          {"frame": 77, "name": "off balance", "ease": "out", "pose": {"sx": 28, "el": 15, "wx": 86, "lean": -36, "squash": 0.92, "twist": 15}},
+          {"frame": 107, "name": "ready", "ease": "smooth", "pose": {}}
+        ]
+      }
+    }
+  },
+  "chopper": {
+    "health": 70, "poise": 30, "weapon_weight": 28,
+    "attacks": {
+      "axe_cleave": {
+        "label": "Axe cleave",
+        "frames": 120,
+        "range": [0, 1.9],
+        "track_until": 45,
+        "armor": [51, 66],
+        "lunge": [
+          {"from": 55, "to": 64, "meters": 0.7}
+        ],
+        "hits": [
+          {"from": 58, "to": 66, "damage": 40, "reach": 1.5, "arc": 85, "knockback": 8}
+        ],
+        "keys": [
+          {"frame": 0, "name": "ready", "ease": "smooth", "pose": {}},
+          {"frame": 27, "name": "haul back", "ease": "smooth", "pose": {"twist": -60, "sx": 80, "sy": -55, "el": 30, "wx": 0, "lean": 4}},
+          {"frame": 54, "name": "loaded", "ease": "smooth", "pose": {"twist": -85, "sx": 82, "sy": -70, "el": 35, "wx": 0, "lean": 8, "squash": 0.86, "gape": 0.3}},
+          {"frame": 65, "name": "cleave", "ease": "in", "pose": {"twist": 70, "sx": 78, "sy": 40, "el": 0, "wx": 5, "lean": -14, "legl": 30, "legr": -30, "gape": 1.6}},
+          {"frame": 78, "name": "dragged round", "ease": "out", "pose": {"twist": 105, "sx": 60, "sy": 60, "el": 5, "wx": 18, "lean": -18, "squash": 0.93}},
+          {"frame": 100, "name": "heave up", "ease": "smooth", "pose": {"twist": 45, "sx": 40, "sy": 20, "el": 20, "wx": 38, "lean": -20, "squash": 0.93}},
+          {"frame": 120, "name": "ready", "ease": "smooth", "pose": {}}
+        ]
+      },
+      "leaping_chop": {
+        "label": "Leaping chop",
+        "frames": 126,
+        "range": [2.1, 3.5],
+        "track_until": 47,
+        "hop": {"from": 50, "to": 72, "height": 0.75},
+        "lunge": [
+          {"from": 50, "to": 72, "meters": 2.4}
+        ],
+        "hits": [
+          {"from": 64, "to": 73, "damage": 44, "reach": 1.3, "arc": 40, "knockback": 9}
+        ],
+        "keys": [
+          {"frame": 0, "name": "ready", "ease": "smooth", "pose": {}},
+          {"frame": 29, "name": "crouch", "ease": "smooth", "pose": {"sx": 120, "el": 50, "wx": 10, "lean": -8, "squash": 0.75, "gape": 0.3}},
+          {"frame": 50, "name": "coil", "ease": "smooth", "pose": {"sx": 160, "el": 55, "wx": 10, "lean": -5, "squash": 0.7, "gape": 0.3}},
+          {"frame": 61, "name": "launch", "ease": "out", "pose": {"sx": 205, "el": 40, "wx": 5, "lean": 18, "squash": 1.12, "legl": 40, "legr": -40, "gape": 1.5}},
+          {"frame": 71, "name": "chop", "ease": "in", "pose": {"sx": 47, "el": 5, "wx": 66, "lean": -42, "legl": 35, "legr": -25, "gape": 1.6}},
+          {"frame": 78, "name": "impact", "ease": "out", "pose": {"sx": 53, "el": 5, "wx": 100, "lean": -48, "squash": 0.82}},
+          {"frame": 106, "name": "wrench free", "ease": "smooth", "pose": {"sx": 45, "el": 25, "wx": 42, "lean": -28, "squash": 0.9}},
+          {"frame": 126, "name": "ready", "ease": "smooth", "pose": {}}
+        ]
+      }
+    }
+  },
+  "lancer": {
+    "health": 60, "poise": 25, "weapon_weight": 20,
+    "attacks": {
+      "quick_poke": {
+        "label": "Quick poke",
+        "frames": 60,
+        "range": [0, 2.6],
+        "track_until": 20,
+        "lunge": [
+          {"from": 24, "to": 31, "meters": 0.7}
+        ],
+        "hits": [
+          {"from": 27, "to": 32, "damage": 16, "reach": 1.95, "arc": 14, "knockback": 3, "stagger": 0.6}
+        ],
+        "keys": [
+          {"frame": 0, "name": "ready", "ease": "smooth", "pose": {}},
+          {"frame": 12, "name": "level", "ease": "smooth", "pose": {"sx": -10, "el": 75, "wx": 25, "twist": -20, "lx": 60, "lel": 20}},
+          {"frame": 23, "name": "draw back", "ease": "smooth", "pose": {"sx": -38, "el": 92, "wx": 36, "twist": -32, "lean": 4, "squash": 0.93, "lx": 75, "lel": 15, "gape": 0.35}},
+          {"frame": 29, "name": "poke", "ease": "in", "pose": {"sx": 82, "el": 0, "wx": 20, "twist": 18, "lean": -14, "lx": -15, "legl": 35, "legr": -30, "gape": 1.3}},
+          {"frame": 38, "name": "extended", "ease": "out", "pose": {"sx": 78, "el": 4, "wx": 22, "twist": 16, "lean": -16, "lx": -15, "legl": 32, "legr": -28}},
+          {"frame": 60, "name": "ready", "ease": "smooth", "pose": {}}
+        ]
+      },
+      "spear_charge": {
+        "label": "Spear charge",
+        "frames": 179,
+        "range": [2.61, 7.5],
+        "track_until": 64,
+        "lunge": [
+          {"from": 68, "to": 117, "meters": 12.25},
+          {"from": 117, "to": 131, "meters": 0.8}
+        ],
+        "hits": [
+          {"from": 70, "to": 117, "damage": 45, "reach": 1.55, "arc": 24, "knockback": 10, "stagger": 1.3}
+        ],
+        "keys": [
+          {"frame": 0, "name": "ready", "ease": "smooth", "pose": {}},
+          {"frame": 24, "name": "spear out right", "ease": "smooth", "pose": {"lx": 62, "lel": 25, "lean": 4, "squash": 0.95, "twist": -34, "legl": 22, "legr": -26, "gape": 0.35, "sx": 55, "sy": -32, "sz": 60, "el": 44, "wx": 29}},
+          {"frame": 48, "name": "coil", "ease": "smooth", "pose": {"lx": 62, "lel": 25, "lean": 0, "squash": 0.84, "twist": -34, "legl": 22, "legr": -26, "gape": 0.3, "sx": 55, "sy": -46, "sz": 72, "el": 55, "wx": 29}},
+          {"frame": 55, "name": "swing forward", "ease": "in", "pose": {"sy": -23, "sz": 53, "sx": 45, "el": 48, "wx": 33, "lx": 53.5, "lel": 42.5, "lean": -8, "gape": 0.6, "squash": 0.82, "twist": -14, "legl": 28, "legr": -33}},
+          {"frame": 61, "name": "level", "ease": "out", "pose": {"sy": 0, "sz": 48, "sx": 30, "el": 43, "wx": 39, "lx": 45, "lel": 60, "lean": -16, "gape": 0.9, "squash": 0.8, "twist": 6, "legl": 34, "legr": -40}},
+          {"frame": 73, "name": "charge", "ease": "in", "pose": {"sx": 30, "el": 45, "wx": 42, "lx": 45, "lel": 60, "lean": -26, "run": 1, "gape": 1.6}},
+          {"frame": 115, "name": "still charging", "ease": "linear", "pose": {"sx": 34, "el": 42, "wx": 42, "lx": 45, "lel": 60, "lean": -28, "run": 1, "gape": 1.6}},
+          {"frame": 129, "name": "skid", "ease": "out", "pose": {"sx": 40, "el": 40, "wx": 10, "lx": 70, "lz": -60, "lean": 14, "squash": 0.9, "legl": 45, "legr": 20}},
+          {"frame": 155, "name": "winded", "ease": "smooth", "pose": {"sx": 20, "el": 40, "wx": 62, "lean": -34, "squash": 0.88, "gape": 1.1}},
+          {"frame": 179, "name": "ready", "ease": "smooth", "pose": {}}
+        ],
+        "steer": 45,
+        "lead": 0.6,
+        "cooldown": 14
+      }
+    }
+  }
+}
