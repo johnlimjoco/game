@@ -27,27 +27,28 @@ const READY := {
 }
 
 ## Right arm while running with the sword drawn: held low, blade trailing behind.
-const RUN_HOLD := {"sx": -0.3, "sy": 0.0, "sz": 0.2, "el": 0.3, "wx": -1.0, "wz": 0.0}
+const RUN_HOLD := {"sx": -0.3, "sy": 0.0, "sz": 0.2, "el": 0.3, "wx": -1.5, "wz": 0.0}
 
 ## dur: seconds. active: normalized window where the blade is live (trail shows).
 ## cancel: from this point a buffered press starts `next`. lunge: peak forward speed
 ## (m/s) over lunge_win; carry: speed starts at the peak and falls (keeps run momentum).
 ## hop: upward velocity at the start.
 ## stagger: multiplier on stagger damage (default 1), see scripts/combat/stagger.gd.
+## poise: stagger damage as a fixed number instead, whatever the weapon's weight and the wind-up.
 ## cost: stamina spent. damage and force (knockback, m/s); arc: how far off the facing direction
-## the swing still hits, as a cosine (-1 = all around).
+## the swing still hits, as a cosine (-1 = all around). reach: if longer than the blade's own.
 const MOVES := {
 	# Running attack: leap forward, sword rises overhead, then a big downward arc.
 	"run": {
 		"dur": 0.78, "active": [0.35, 0.68], "cancel": 0.82, "next": "slash2", "cost": 28.0,
 		"lunge": 6.4, "lunge_win": [0.0, 0.75], "carry": true, "hop": 4.2, "damage": 30, "stagger": 1.45, "force": 5.5,
 		"keys": [
-			[0.0, {"lean": -0.4, "sx": -0.3, "el": 0.3, "wx": -1.0, "legl": 0.4, "legr": -0.4}],
+			[0.0, {"lean": -0.4, "sx": -0.3, "el": 0.3, "wx": -1.5, "legl": 0.4, "legr": -0.4}],
 			[0.3, {"lean": 0.15, "twist": -0.2, "sx": 2.9, "sz": 0.2, "el": 0.6, "wx": 1.2,
 				"lx": 0.9, "lz": -0.5, "legl": 1.0, "kneel": -1.5, "legr": -0.4, "kneer": -0.9, "cloak": -0.5}],
-			[0.55, {"lean": -0.55, "twist": 0.1, "sx": 0.5, "sy": 0.1, "el": 0.05, "wx": 0.4,
+			[0.55, {"lean": -0.55, "twist": 0.1, "sx": 0.8, "sy": 0.1, "el": 0.1, "wx": 0.95,
 				"lx": -0.6, "legl": 0.5, "kneel": -0.8, "legr": -0.5, "kneer": -0.6, "cloak": -0.7}],
-			[0.75, {"lean": -0.45, "drop": -0.2, "sx": 0.2, "el": 0.2, "wx": 0.5,
+			[0.75, {"lean": -0.45, "drop": -0.2, "sx": 0.6, "el": 0.35, "wx": 1.2,
 				"legl": 0.6, "legr": -0.4, "kneel": -1.0, "kneer": -1.0, "cloak": -0.3}],
 			[1.0, {}],
 		],
@@ -60,7 +61,7 @@ const MOVES := {
 			[0.0, {"twist": -0.2}],
 			[0.22, {"twist": -0.75, "lean": -0.05, "sx": 1.25, "sy": -1.1, "sz": 0.35, "el": 0.5, "wx": 0.5,
 				"lx": 0.6, "lz": -0.6}],
-			[0.45, {"twist": 0.55, "lean": -0.22, "drop": -0.08, "sx": 1.5, "sy": 0.9, "sz": 0.1, "el": 0.05, "wx": 0.25,
+			[0.45, {"twist": 0.55, "lean": -0.22, "drop": -0.08, "sx": 1.3, "sy": 0.9, "sz": 0.1, "el": 0.05, "wx": 0.25,
 				"lx": -0.3, "lz": -0.9, "legl": 0.45, "kneel": -0.5, "cloak": -0.35}],
 			[0.7, {"twist": 0.75, "lean": -0.18, "sx": 1.3, "sy": 1.4, "el": 0.4, "wx": 0.5, "lz": -0.7, "cloak": -0.25}],
 			[1.0, {"twist": 0.4}],
@@ -72,8 +73,8 @@ const MOVES := {
 		"lunge": 2.4, "lunge_win": [0.15, 0.55], "damage": 18,
 		"keys": [
 			[0.0, {"twist": 0.6, "sx": 1.3, "sy": 1.4, "el": 0.5, "wx": 0.5}],
-			[0.22, {"twist": 0.85, "lean": -0.05, "sx": 1.2, "sy": 1.6, "el": 0.8, "wx": 0.7}],
-			[0.45, {"twist": -0.6, "lean": -0.22, "drop": -0.08, "sx": 1.5, "sy": -1.0, "sz": 0.4, "el": 0.05, "wx": 0.2,
+			[0.22, {"twist": 0.85, "lean": -0.08, "sx": 1.0, "sy": 1.6, "el": 0.8, "wx": 0.7}],
+			[0.45, {"twist": -0.6, "lean": -0.24, "drop": -0.10, "sx": 1.15, "sy": -1.0, "sz": 0.4, "el": 0.05, "wx": 0.2,
 				"lx": 0.5, "lz": -0.4, "legl": 0.45, "kneel": -0.5, "cloak": -0.35}],
 			[0.7, {"twist": -0.8, "lean": -0.18, "sx": 1.3, "sy": -1.4, "el": 0.4, "wx": 0.4, "cloak": -0.25}],
 			[1.0, {"twist": -0.3}],
@@ -85,7 +86,7 @@ const MOVES := {
 		"lunge": 2.6, "lunge_win": [0.2, 0.6], "damage": 24, "stagger": 1.25,
 		"keys": [
 			[0.0, {"twist": -0.4, "sx": 1.2, "sy": -0.8}],
-			[0.25, {"twist": 0.45, "lean": -0.35, "drop": -0.16, "sx": 0.2, "sy": 0.8, "sz": 0.0, "el": 0.2, "wx": 0.4,
+			[0.25, {"twist": 0.45, "lean": -0.35, "drop": -0.16, "sx": 0.4, "sy": 0.8, "sz": 0.0, "el": 0.3, "wx": 0.95,
 				"legl": 0.55, "kneel": -0.8, "kneer": -0.6}],
 			[0.5, {"twist": -0.35, "lean": 0.08, "drop": 0.04, "sx": 2.7, "sy": -0.4, "sz": 0.3, "el": 0.05, "wx": 0.15,
 				"lx": -0.4, "lz": -0.8, "cloak": -0.4}],
@@ -101,10 +102,27 @@ const MOVES := {
 			[0.0, {}],
 			[0.2, {"twist": 0.9, "lean": -0.2, "drop": -0.14, "sx": 1.4, "sy": 1.3, "el": 0.6, "wx": 0.5,
 				"kneel": -0.7, "kneer": -0.7}],
-			[0.6, {"twist": 0.9 - TAU - 0.4, "lean": -0.1, "sx": 1.55, "sy": -0.3, "sz": 0.6, "el": 0.0, "wx": 0.15,
+			[0.6, {"twist": 0.9 - TAU - 0.4, "lean": -0.1, "sx": 1.38, "sy": -0.3, "sz": 0.6, "el": 0.0, "wx": 0.15,
 				"lx": 0.0, "lz": -1.2, "legl": 0.2, "legr": -0.1, "cloak": -1.0}],
 			[0.8, {"twist": -TAU + 0.3, "lean": -0.25, "drop": -0.12, "sx": 1.2, "sy": -0.9, "el": 0.3, "wx": 0.4,
 				"kneel": -0.6, "kneer": -0.6, "cloak": -0.4}],
+			[1.0, {"twist": -TAU}],
+		],
+	},
+	# Whirlwind, a skill: one wide, flat turn, almost without a wind-up. It picks up the combo
+	# where it cut in, so its own `next` is only used from standing.
+	"whirl": {
+		"dur": 0.6, "active": [0.1, 0.62], "cancel": 0.7, "next": "slash1", "cost": 24.0, "reach": 4.5,
+		"lunge": 3.0, "lunge_win": [0.05, 0.7], "damage": 36, "poise": 25.0, "force": 4.0, "arc": -1.0,
+		"keys": [
+			[0.0, {"twist": 0.7, "lean": -0.16, "drop": -0.08, "sx": 1.4, "sy": 0.9, "sz": 0.2, "el": 0.4, "wx": 0.4,
+				"kneel": -0.5, "kneer": -0.5}],
+			[0.1, {"twist": 0.6, "lean": -0.2, "drop": -0.12, "sx": 1.45, "sy": 0.6, "sz": 0.4, "el": 0.15, "wx": 0.2,
+				"lz": -0.8, "legl": 0.4, "legr": -0.3, "kneel": -0.6, "kneer": -0.6, "cloak": -0.5}],
+			[0.62, {"twist": -0.3 - TAU, "lean": -0.14, "drop": -0.10, "sx": 1.5, "sy": -0.4, "sz": 0.6, "el": 0.0, "wx": 0.12,
+				"lx": 0.0, "lz": -1.3, "legl": 0.4, "legr": -0.3, "kneel": -0.5, "kneer": -0.5, "cloak": -1.0}],
+			[0.78, {"twist": -0.3 - TAU, "lean": -0.22, "drop": -0.12, "sx": 1.2, "sy": -0.9, "el": 0.3, "wx": 0.4,
+				"legl": 0.5, "kneel": -0.7, "kneer": -0.6, "cloak": -0.4}],
 			[1.0, {"twist": -TAU}],
 		],
 	},

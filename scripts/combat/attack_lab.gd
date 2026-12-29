@@ -395,7 +395,7 @@ func _process(delta: float) -> void:
 			_frame = 0.0
 	_pose(delta)
 	var poise_hit := Library.stagger(monster_id, _move)
-	var blows := ceili(HunterScript.BASE_POISE / poise_hit)
+	var blows := ceili(Items.Sword.BASE_POISE / poise_hit)
 	_status.text = "stagger %d: knocks back in %d hit%s   " % [poise_hit, blows, "" if blows == 1 else "s"] + "%sspeed %d%%%s" % ["" if _playing else "PAUSED   ", _speed * 100, "   unsaved changes (S to save)" if _dirty else ""]
 	_timeline.frame = _frame
 	_timeline.queue_redraw()

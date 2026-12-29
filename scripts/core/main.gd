@@ -2,12 +2,15 @@ extends Node3D
 ## The practice arena, used by the Attack Lab and for quick tests. It also holds everything the
 ## full level (scripts/level/hunt.gd) shares: characters, camera, lighting and post-processing.
 ## WASD / left stick to run, Space / A to jump, Shift / B to dodge roll,
-## mouse / right stick to look around, C to switch cameras, H to toggle the white edge lines.
+## mouse / right stick to look around, F to pick up a weapon, I for the inventory, F5 to change weapon, C to switch cameras, H to toggle the white edge lines.
 ## Esc frees the mouse (click to recapture); Esc again quits.
 ## Run with `-- --screenshot <path.png>` to save a frame and quit (add `--overhead` for that view).
 
 const ArenaScript = preload("res://scripts/arena/ruin_arena.gd")
-const HunterScript = preload("res://scripts/hunter/placeholder_hunter.gd")
+const Items = preload("res://scripts/items/items.gd")
+const Pickup = preload("res://scripts/items/pickup.gd")
+const Inventory = preload("res://scripts/core/inventory.gd")
+const SpellHud = preload("res://scripts/core/spell_hud.gd")
 const MonsterScript = preload("res://scripts/monster/placeholder_monster.gd")
 const MobBand = preload("res://scripts/enemies/mob_band.gd")
 const PixelCamera = preload("res://scripts/core/pixel_camera.gd")
@@ -41,6 +44,11 @@ const HUNTER_START := Vector3(-13.5, 0.6, 11.5)
 ## Open ground around the dragon where goblin bands gather.
 const GOBLIN_CAMPS: Array[Vector3] = [Vector3(-5.5, 0.0, 7.0), Vector3(-9.0, 0.0, -9.0), Vector3(2.0, 0.0, 15.0)]
 
+## How close an item has to be to pick it up.
+const PICKUP_REACH := 1.8
+
+static var _been_here := false  # Some scene has been played already.
+
 var _screenshot_path := ""
 var _frames := 0
 var _weather: Dictionary = _pick_weather()
@@ -53,6 +61,9 @@ var _behind_cam: Camera3D
 var _overhead_cam: Camera3D
 var _outline_materials: Array[ShaderMaterial] = []
 var _highlights := false
+var _skill_ready := {}  # Physics frame at which each skill can be used again.
+var inventory: Control
+var _prompt: Label
 
 
 func _ready() -> void:
@@ -65,7 +76,12 @@ func _ready() -> void:
 
 	_make_world()
 
-	var hunter: CharacterBody3D = HunterScript.new()
+	# Test hook: --weapon sword|whirl_sword|staff|frost_staff|none
+	var wi := args.find("--weapon")
+	if wi >= 0 and wi + 1 < args.size():
+		Items.worn.main_hand = args[wi + 1] if args[wi + 1] in Items.ITEMS else ""
+	_been_here = true
+	var hunter: CharacterBody3D = Items.make_hunter()
 	hunter.position = _start_spot()
 	if "--test-walk" in args:
 		hunter.test_input = Vector2(0.0, 1.0)
@@ -139,9 +155,24 @@ func _ready() -> void:
 		add_child(bot)
 	# Mouse look: capture the cursor, except in automated screenshot runs.
 	if _screenshot_path == "":
+		_take_mouse()
+
+
+## Only once the game is in front: started in the background, it leaves the mouse to whatever
+## the player is doing in the meantime.
+func _take_mouse() -> void:
+	_wants_mouse = not DisplayServer.window_is_focused()
+	if not _wants_mouse:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_IN and _wants_mouse:
+		_wants_mouse = false
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+
+var _wants_mouse := false
 var _hint_label: Label
 
 
@@ -171,7 +202,7 @@ func _add_goblins() -> void:
 
 
 func _hint() -> String:
-	return "WASD run   Space jump   Shift roll   Click attack   Mouse look   C camera   F2 attack lab   F4 testing ground   F3 stats   Esc free mouse"
+	return "WASD run   Space jump   Shift roll   " + _fighting_hint() + "   Mouse look   C camera   F2 attack lab   F4 testing ground   F3 stats   Esc free mouse"
 
 
 static func _pick_weather() -> Dictionary:
@@ -289,6 +320,118 @@ func _add_grade_pass() -> void:
 	layer.add_child(rect)
 
 
+## Put something in a slot, or "" to empty it. What was there is returned, for the caller to place.
+func equip(slot: String, id: String) -> String:
+	var before: String = Items.worn[slot]
+	Items.worn[slot] = id
+	if slot == "main_hand" and before != id:
+		_change_fighting()
+	return before
+
+
+## Each weapon fights with its own script, so the hunter is rebuilt around the new one on the spot.
+## Whoever was watching the old one (cameras, monsters, bars) watches the new one instead.
+func _change_fighting() -> void:
+	var old := _hunter
+	var new: CharacterBody3D = Items.make_hunter()
+	new.transform = old.transform
+	add_child(new)
+	new.velocity = old.velocity
+	new.cannot_die = old.cannot_die
+	new.health = maxi(ceili(float(old.health) / old.max_health * new.max_health), 1)
+	new.stamina = old.stamina
+	new.poise = old.poise / old.max_poise * new.max_poise
+	# Putting a weapon down and taking it up again doesn't bring its skill back any sooner.
+	_skill_ready[old.skill] = Engine.get_physics_frames() + roundi(old.skill_wait * Engine.physics_ticks_per_second)
+	new.skill_wait = maxf(float(_skill_ready.get(new.skill, 0) - Engine.get_physics_frames()) / Engine.physics_ticks_per_second, 0.0)
+	new.defeated.connect(_on_hunter_defeated)
+	for node: Node in [self] + find_children("*", "", true, false):
+		for link: String in ["target", "hunter", "_hunter"]:
+			if link in node and node.get(link) == old:
+				node.set(link, new)
+	_overhead_cam.target.reparent(new, false)
+	old.queue_free()
+	# Find the ground and settle into the stance at once, even with the game standing still.
+	new.move_and_slide()
+	for i in 20:
+		new._process(1.0 / 30.0)
+	new.reset_physics_interpolation()
+	_hint_label.text = _hint()
+
+
+## Not in the middle of something.
+func can_change_gear() -> bool:
+	return not (_hunter.is_dead() or _hunter.is_attacking() or _hunter.is_rolling())
+
+
+## Lay an item on the ground.
+func drop(id: String, at: Vector3, yaw := 0.0) -> Node3D:
+	var item := Pickup.new()
+	item.id = id
+	var below := get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(at + Vector3(0, 1.0, 0), at - Vector3(0, 6.0, 0), 1))
+	item.position = below.position if below else at
+	item.rotation.y = yaw
+	add_child(item)
+	return item
+
+
+## Lay an item down in front of the hunter.
+func drop_ahead(id: String) -> void:
+	var ahead: Vector3 = -_hunter.global_basis.z
+	var from := _hunter.global_position + Vector3(0, 0.8, 0)
+	var wall := get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(from, from + ahead * 1.5, 1))
+	drop(id, _hunter.global_position + ahead * (0.0 if wall else 1.1), _hunter.rotation.y + 0.6)
+
+
+## The closest item within reach, or null.
+func pickup_near() -> Node3D:
+	var best: Node3D = null
+	for item: Node3D in get_tree().get_nodes_in_group("pickups"):
+		var gap := item.global_position.distance_to(_hunter.global_position)
+		if gap < PICKUP_REACH and not item.is_queued_for_deletion() and (best == null or gap < best.global_position.distance_to(_hunter.global_position)):
+			best = item
+	return best
+
+
+## Wear an item off the ground. What it replaces goes in the bag, or on the ground if that is full.
+func pick_up(item: Node3D) -> void:
+	if item == null or not can_change_gear():
+		return
+	var before := equip(Items.ITEMS[item.id].slot, item.id)
+	if before != "" and not Items.stow(before):
+		drop(before, item.global_position, item.rotation.y)
+	item.remove_from_group("pickups")
+	item.queue_free()
+
+
+## A quick change without looking for one, for testing.
+func next_weapon() -> void:
+	if not can_change_gear():
+		return
+	var all := Items.in_slot("main_hand")
+	var id: String = all[(all.find(Items.worn.main_hand) + 1) % all.size()]
+	for item: Node3D in get_tree().get_nodes_in_group("pickups"):
+		if item.id == id:
+			pick_up(item)
+			return
+	Items.bag.assign(Items.bag.filter(func(e: Dictionary) -> bool: return e.id != id))
+	var before := equip("main_hand", id)
+	if before != "" and not Items.stow(before):
+		drop_ahead(before)
+
+
+## The part of the controls hint that depends on the weapon in hand.
+func _fighting_hint() -> String:
+	var id: String = Items.worn.main_hand
+	var text := "Unarmed"
+	if id != "":
+		var item: Dictionary = Items.ITEMS[id]
+		text = Items.TYPES[item.type].hint
+		if item.skill != "":
+			text += "   Right-click " + Items.SKILLS[item.skill].name.to_lower()
+	return text + "   F pick up   I inventory"
+
+
 func _set_highlights(on: bool) -> void:
 	_highlights = on
 	for m in _outline_materials:
@@ -311,6 +454,27 @@ func _add_controls_hint() -> void:
 	_hud.hunter = _hunter
 	layer.add_child(DamageNumbers.new())
 	layer.add_child(_hud)
+	var spells := SpellHud.new()
+	spells.hunter = _hunter
+	layer.add_child(spells)
+	_prompt = Label.new()
+	_prompt.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_prompt.offset_top = 450.0  # Under the hunter's feet.
+	_prompt.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_prompt.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_prompt.add_theme_font_size_override("font_size", 13)
+	_prompt.add_theme_color_override("font_color", Color(1, 0.95, 0.75))
+	_prompt.add_theme_color_override("font_outline_color", Color(0.05, 0.05, 0.07, 0.85))
+	_prompt.add_theme_constant_override("outline_size", 5)
+	layer.add_child(_prompt)
+	var over := CanvasLayer.new()
+	over.layer = 4
+	over.process_mode = Node.PROCESS_MODE_ALWAYS
+	add_child(over)
+	inventory = Inventory.new()
+	inventory.game = self
+	inventory.hunter = _hunter
+	over.add_child(inventory)
 	add_child(PerfOverlay.new())
 
 
@@ -331,6 +495,12 @@ func _unhandled_input(event: InputEvent) -> void:
 			get_tree().quit()
 	if event is InputEventMouseButton and event.pressed and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_F5:
+		next_weapon()
+	if event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_F:
+		pick_up(pickup_near())
+	if event is InputEventJoypadButton and event.pressed and event.button_index == JOY_BUTTON_DPAD_UP:
+		pick_up(pickup_near())
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_H:
 		_set_highlights(not _highlights)
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_F2:
@@ -347,6 +517,10 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _process(_delta: float) -> void:
+	var item := pickup_near() if not _hunter.is_dead() else null
+	_prompt.text = ""
+	if item:
+		_prompt.text = "F   pick up %s" % Items.ITEMS[item.id].name
 	if _screenshot_path == "":
 		return
 	_frames += 1

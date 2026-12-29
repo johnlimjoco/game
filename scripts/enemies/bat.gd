@@ -1,13 +1,20 @@
 extends "res://scripts/enemies/mob.gd"
-## A bat: dies to a single hit, if you can land one. Darts about unpredictably, in and out of
-## the sword's reach, then pulls up with a screech and dives. The moment it notices the hunter it
-## opens with a long charge. Its position is the middle of its body, in the air.
+## A bat: dies to a single hit, if you can land one. It flits about above the sword's reach,
+## screeches, then charges down faster than anyone can run. Having passed, it hangs low and winded
+## for a moment before it climbs back up for another go: the charge and that moment are the only
+## chances to hit it. Its position is the middle of its body, in the air.
 
 const FLIT_SPEED := 8.5
-## Heights over the hunter's feet it flits between: the sword reaches about 2.1.
-const LOW := 0.7
-const HIGH := 2.7
-const ROOST := 2.3  # Height over its home while nobody is near.
+const CATCH_UP_SPEED := 12.5  # While the hunter is getting away.
+const CLIMB_SPEED := 5.5
+## Heights over the hunter's feet it flits between: the sword reaches 2.1, or 3.3 from a jump.
+const LOW := 3.7
+const HIGH := 4.9
+const READY_HEIGHT := 3.4  # It only charges from at least this high, if there's room to climb.
+const SKIM := 0.95  # Height at which a charge levels out, to pass through the hunter.
+const WINDED_HEIGHT := 1.15
+const PAST := 2.2  # How far beyond the hunter it gets before it gives up a charge.
+const ROOST := 4.0  # Height over its home while nobody is near.
 
 var _opening := true  # Still owes the hunter its first charge.
 var _way := Vector3.ZERO  # Where it is flitting to, relative to the hunter.
@@ -45,13 +52,18 @@ func give_up() -> void:
 	_opening = true
 
 
+func gap_to(at: Vector3) -> float:
+	return maxf(at.distance_to(global_position) - kind.radius, 0.0)
+
+
 func hit_spot(_from: Vector3) -> Vector3:
-	return global_position + Vector3(0, 0.15, 0)
+	return global_position + Vector3(0, 0.1, 0)
 
 
 func _physics_process(delta: float) -> void:
 	if not visible:
 		return
+	delta = _slowed(delta)
 	_time += delta
 	_clock += delta
 	_rest -= delta
@@ -70,23 +82,25 @@ func _physics_process(delta: float) -> void:
 		State.CHASE:
 			_flit(delta)
 			want = (target.global_position + _way - global_position) * 5.0
-			want = want.limit_length(FLIT_SPEED)
+			want = want.limit_length(CATCH_UP_SPEED if _flat(to).length() > 7.5 else FLIT_SPEED)
+			want.y = minf(want.y, CLIMB_SPEED)
 			_face(_flat(to), 1.0 - exp(-12.0 * delta))
 			var plan := "dive" if _opening else "swoop"
 			if band.only_attack != "" and Library.monster(id).attacks.has(band.only_attack):
 				plan = band.only_attack
 			var near: float = Library.attack(id, plan).range[1]
-			if _rest <= 0.0 and to.length() < near and _sees(chest) and band.claim(self):
-				if band.may_start():
-					_start_attack(plan)
-					_opening = false
+			# Under a low roof it makes do with the height it has.
+			var up: bool = global_position.y - target.global_position.y > READY_HEIGHT or _rest < -1.5
+			if _rest <= 0.0 and up and _flat(to).length() < near and _sees(chest) and not band.peaceful:
+				_start_attack(plan)
+				_opening = false
 			elif _rest < -3.0 and to.length() > near:
 				_opening = true  # The hunter got away for a while: charge again.
 		State.ATTACK:
 			var f := frame()
 			grip = 60.0
 			if f < attack.track_until:
-				var aim: Vector3 = (chest + target.velocity * attack.get("lead", 0.0) - global_position).normalized()
+				var aim := _intercept(chest)
 				_dive = aim
 				_face(_flat(aim), 1.0 - exp(-14.0 * delta))
 				# Pulls back and up, so the dive is easy to see coming.
@@ -95,13 +109,19 @@ func _physics_process(delta: float) -> void:
 				var speed: float = Library.lunge_speed(attack, f)
 				if speed > 0.0:
 					grip = INF
+					if _dive.y < 0.0 and global_position.y < target.global_position.y + SKIM:
+						_dive = _flat(_dive).normalized()
 					want = _dive * speed
-				else:
-					want = velocity * 0.8 + Vector3(0, 1.5, 0)
-				_bite(f)
+					_bite(f)
+					if _flat(to).dot(_dive) < -PAST:
+						_time = attack.lunge[0].to / Library.FPS  # Missed, or bitten and gone by.
+				elif f >= attack.lunge[0].to:
+					# Winded: hangs low, fluttering.
+					grip = 220.0 if velocity.length() > 4.0 else 12.0
+					want = Vector3(sin(_clock * 5.0) * 0.5, (target.global_position.y + WINDED_HEIGHT - global_position.y) * 3.0, cos(_clock * 4.0) * 0.5)
+					want.y = clampf(want.y, -3.0, 3.0)
 			if f >= attack.frames:
-				band.release(self)
-				_rest = _rng.randf_range(0.9, 2.2)
+				_rest = _rng.randf_range(0.5, 1.5)
 				_set_state(State.CHASE)
 		State.HURT:
 			_set_state(State.CHASE)
@@ -113,7 +133,7 @@ func _physics_process(delta: float) -> void:
 				visible = false
 			return
 	velocity = want if grip == INF else velocity.move_toward(want, grip * delta)
-	move_and_slide()
+	_slide()
 
 
 ## Change its mind several times a second about where to be.
@@ -123,8 +143,20 @@ func _flit(delta: float) -> void:
 		return
 	_way_left = _rng.randf_range(0.22, 0.6)
 	var a := _rng.randf() * TAU
-	var r := _rng.randf_range(1.6, 4.4)
+	var r := _rng.randf_range(3.5, 6.5)
 	_way = Vector3(cos(a) * r, _rng.randf_range(LOW, HIGH), sin(a) * r)
+
+
+## Which way to charge to meet the hunter if they keep going as they are: running in a straight
+## line, whichever way, doesn't save them. Changing course or rolling once it sets off does.
+func _intercept(chest: Vector3) -> Vector3:
+	var speed: float = Library.lunge_speed(attack, attack.lunge[0].from)
+	var along := _flat(target.velocity)
+	var wait: float = maxf(attack.lunge[0].from - frame(), 0.0) / Library.FPS
+	var at := chest
+	for i in 4:
+		at = chest + along * (wait + global_position.distance_to(at) / speed)
+	return (at - global_position).normalized()
 
 
 func _sees(at: Vector3) -> bool:
@@ -152,7 +184,7 @@ func _animate(delta: float) -> void:
 	var along := velocity.dot(-global_basis.z)
 	var side := velocity.dot(global_basis.x)
 	if state == State.ATTACK:
-		var f := frame() + Engine.get_physics_interpolation_fraction()
+		var f := frame() + Engine.get_physics_interpolation_fraction() * _pace
 		p = Library.sample(attack, f, rest)
 		weight = clampf(f / 5.0, 0.1, 1.0)
 		if f > attack.track_until:

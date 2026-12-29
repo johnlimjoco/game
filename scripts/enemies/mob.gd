@@ -23,6 +23,7 @@ const HULL := 16
 const BLEND_FRAMES := 7.0
 ## Seconds without being hit before poise recovers.
 const POISE_RECOVERY := 2.5
+const ICY := Color(0.45, 0.72, 1.0, 0.30)  # Tint while chilled.
 
 var kind_index := 0  # Which of Species.all().
 var number := 0  # Tells apart several of the same kind.
@@ -40,7 +41,7 @@ var ranged := false
 
 var _speed := 4.6
 var _circle_range := 3.6
-var _rest_span: Array = [0.5, 1.3]
+var _rest_span: Array = [1.5, 2.3]
 var _model: Node3D
 var _rng := RandomNumberGenerator.new()
 var _time := 0.0  # Seconds in the current state.
@@ -52,11 +53,14 @@ var _circle := 1.0  # Direction to circle the hunter.
 var _plan := ""  # Attack it wants to use next.
 var _clock := 0.0
 var _cooldowns := {}  # When each attack may be used again, on _clock.
-var _rest := 0.0  # Seconds before it wants another turn.
+var _rest := 0.0  # Seconds before it attacks again.
 var _poise := 0.0
 var _since_hit := 0.0
 var _landed := -1  # Last hit window that connected or was dodged through.
 var _gravity := GRAVITY
+var _pace := 1.0  # Below 1 while chilled: everything it does takes longer.
+var _chill_left := 0.0
+var _chilled := 1.0
 var _hopped := false
 var _stuck := 0.0
 var _detour := 0.0  # Seconds left walking sideways around an obstacle.
@@ -68,6 +72,7 @@ var _hull: StaticBody3D  # Big bodies only: a long shape on all fours, a round o
 var _plan_left := 0.0  # Seconds before a varied fighter thinks again.
 var _last := ""  # Attack used last.
 var _shaken := -1  # Last hit window that shook the ground or let a rock fly.
+var _shaken_off := false  # The hunter rolled out of the way of this charge.
 
 
 func _ready() -> void:
@@ -148,7 +153,43 @@ func nearest(to: Vector3) -> Vector3:
 ## Where a blow from a point lands, for sparks and damage numbers.
 func hit_spot(from: Vector3) -> Vector3:
 	var at := nearest(from)
-	return at + _flat(from - at).normalized() * kind.girth * 0.9 + Vector3(0, clampf(kind.height * 0.55, 1.0, 1.7), 0)
+	return at + _flat(from - at).normalized() * kind.girth * 0.9 + Vector3(0, clampf(kind.height * 0.55, minf(kind.height * 0.75, 1.0), 1.7), 0)
+
+
+## How far a point is from its body, in any direction: 0 if touching.
+func gap_to(at: Vector3) -> float:
+	var middle := nearest(at)
+	var wide: float = maxf(kind.girth, kind.radius)
+	middle.y = clampf(at.y, middle.y + minf(wide, kind.height * 0.5), middle.y + maxf(kind.height - wide, kind.height * 0.5))
+	return maxf(at.distance_to(middle) - wide, 0.0)
+
+
+## Slowed by cold: moving, turning and attacking at a share of its usual pace for some seconds.
+## Something huge feels it less.
+func chill(share: float, time: float) -> void:
+	_chilled = lerpf(share, 1.0, 0.35) if kind.big else share
+	_chill_left = maxf(_chill_left, time)
+	if _pace < 1.0:
+		return  # Already icy.
+	if _flash <= 0.0:
+		_flash = 0.01  # Turns icy as soon as the white flash is over.
+
+
+## Advances the cold, and gives how much of the time that passed the monster gets to use.
+func _slowed(delta: float) -> float:
+	if _chill_left > 0.0:
+		_chill_left -= delta
+		if _chill_left <= 0.0 and _flash <= 0.0:
+			Art.tint(_model, Color.TRANSPARENT)
+	# Being thrown about is not its own doing, so that happens at full speed.
+	_pace = _chilled if _chill_left > 0.0 and state != State.HURT and state != State.DEAD else 1.0
+	return delta * _pace
+
+
+func _slide() -> void:
+	velocity *= _pace
+	move_and_slide()
+	velocity /= _pace
 
 
 func is_alive() -> bool:
@@ -161,9 +202,11 @@ func revive(at: Vector3) -> void:
 	global_position = at
 	rotation.y = _rng.randf() * TAU
 	velocity = Vector3.ZERO
+	_chill_left = 0.0
+	Art.tint(_model, Color.TRANSPARENT)
 	health = int(Library.monster(id).health)
 	_poise = Library.monster(id).poise
-	_rest = 0.0
+	_rest = _rng.randf_range(0.0, _rest_span[1])  # So a band doesn't all swing as one.
 	_cooldowns.clear()
 	visible = true
 	collision_layer = 2
@@ -176,7 +219,6 @@ func revive(at: Vector3) -> void:
 
 ## Knocked off a cliff or into the river: gone for good.
 func fall_away() -> void:
-	band.release(self)
 	_set_state(State.DEAD)
 	collision_layer = 0
 	visible = false
@@ -184,13 +226,8 @@ func fall_away() -> void:
 
 ## Lose interest: trot back to camp and recover.
 func give_up() -> void:
-	band.release(self)
 	_set_state(State.IDLE)
 	health = int(Library.monster(id).health)
-
-
-func ready_to_attack() -> bool:
-	return state == State.CHASE and _rest <= 0.0
 
 
 func alert() -> void:
@@ -202,6 +239,11 @@ func alert() -> void:
 
 
 ## Called by the hunter's sword. `from` is where the blow came from.
+## How full its poise bar shows, 0 to 1: empty for as long as it is staggered.
+func poise_share() -> float:
+	return 0.0 if state == State.HURT else clampf(_poise / float(Library.monster(id).poise), 0.0, 1.0)
+
+
 ## Returns true if it broke the monster's poise or killed it.
 func take_hit(from: Vector3, damage: int, force: float, stagger: float) -> bool:
 	if state == State.DEAD:
@@ -219,7 +261,6 @@ func take_hit(from: Vector3, damage: int, force: float, stagger: float) -> bool:
 		return false  # Shrugged off: it keeps swinging, so greedy attacks get punished.
 	_poise = Library.monster(id).poise
 	_gravity = GRAVITY
-	band.release(self)
 	_model.hold_rock(false)
 	if kind.big:
 		velocity = away * (force + 2.0) * kind.push
@@ -257,6 +298,7 @@ func _start_attack(attack_id: String) -> void:
 	_last = attack_id
 	_landed = -1
 	_shaken = -1
+	_shaken_off = false
 	_hopped = false
 	_set_state(State.ATTACK)
 
@@ -299,6 +341,7 @@ func _face(dir: Vector3, weight: float) -> void:
 func _physics_process(delta: float) -> void:
 	if not visible:
 		return
+	delta = _slowed(delta)
 	_time += delta
 	var to_target := _flat(target.global_position - global_position)
 	var dist := to_target.length()
@@ -322,7 +365,7 @@ func _physics_process(delta: float) -> void:
 			want = _idle_walk(delta)
 			_face(want, turn)
 		State.CHASE:
-			if _rest <= 0.0 and band.claim(self):
+			if _rest <= 0.0 and not band.peaceful:
 				# Ranged kinds re-choose as the distance changes; varied ones stick with a choice
 				# for a moment, unless the hunter has come too close for it.
 				if _plan == "" or (ranged and not kind.varied) or (kind.varied and (_plan_left <= 0.0 or dist < Library.attack(id, _plan).range[0])):
@@ -338,10 +381,10 @@ func _physics_process(delta: float) -> void:
 						_time = 0.0
 				elif kind.big and (-global_basis.z).angle_to(aim) > deg_to_rad(50.0):
 					pass  # Turn round first. Getting behind something this slow pays off.
-				elif is_on_floor() and band.may_start():
+				elif is_on_floor():
 					_start_attack(_plan)
 			else:
-				# Wait for a turn: hold a ring around the hunter, prowling sideways.
+				# Catching its breath: hold a ring around the hunter, prowling sideways.
 				# Something huge doesn't back away from anyone: it stands its ground, catching its breath.
 				var gap := clampf((dist - _circle_range) / 1.5, 0.0 if kind.big else -1.0, 1.0)
 				var sideways := Vector3(-aim.z, 0, aim.x) * _circle * (1.0 - absf(gap)) * (0.12 if kind.big else 0.45)
@@ -352,10 +395,12 @@ func _physics_process(delta: float) -> void:
 			_attack_step(aim, dist, delta)
 			rate = INF
 			want = -global_basis.z * Library.lunge_speed(attack, frame())
+			if attack.has("press"):
+				# Already on top of the hunter: turn on the spot rather than run past them.
+				want *= clampf((dist - attack.press) / 0.6, 0.0, 1.0)
 			if attack.has("rock"):
 				_model.hold_rock(frame() >= attack.rock[0] and frame() < attack.rock[1])
 			if frame() >= attack.frames:
-				band.release(self)
 				_rest = _rng.randf_range(_rest_span[0], _rest_span[1])
 				_set_state(State.CHASE)
 		State.HURT:
@@ -394,7 +439,7 @@ func _physics_process(delta: float) -> void:
 	else:
 		velocity.y -= _gravity * delta
 	_step_offset -= Stepper.step_up(self, flat * delta, 0.45)
-	move_and_slide()
+	_slide()
 	if kind.big and state == State.ATTACK and attack.has("steer"):
 		_hit_the_wall()
 	if global_position.y < -20.0 and not band.lost.is_valid():
@@ -427,13 +472,22 @@ func _attack_step(aim: Vector3, dist: float, delta: float) -> void:
 			# Aim where the hunter will be, not where they are.
 			aim = _flat(target.global_position + target.velocity * attack.lead - global_position).normalized()
 		# Big ones swing round slowly, so circling them works.
-		var most: float = deg_to_rad(attack.get("turn", 150.0 if kind.big else 100000.0)) * delta
+		var turn: float = attack.get("turn", 150.0 if kind.big else 100000.0)
+		for spell: Dictionary in attack.get("chase", []):
+			if f >= spell.from and f < spell.to:
+				turn = spell.turn
+		var most := deg_to_rad(turn) * delta
 		var off := wrapf(atan2(-aim.x, -aim.z) - rotation.y, -PI, PI) if aim.length() > 0.01 else 0.0
 		rotation.y += clampf(off * (1.0 - exp(-7.0 * delta)), -most, most)
-	elif attack.has("steer") and Library.lunge_speed(attack, f) > 5.0 and dist > 1.0:
-		# A charge can bend a little after a runner, but not round a well-timed dodge.
+	elif attack.has("steer") and Library.lunge_speed(attack, f) > 5.0:
+		# A charge bends after a runner, but a roll right in front of it shakes it off for good.
 		var off := (-global_basis.z).signed_angle_to(aim, Vector3.UP)
-		if absf(off) < PI * 0.4:
+		if target.is_rolling() and dist < attack.get("shake_off", 0.0):
+			_shaken_off = true
+		if absf(off) > PI * 0.5 and dist > attack.get("past", INF):
+			_time = attack.lunge[-1].to / Library.FPS  # Gone by: pull up.
+			return
+		if not _shaken_off and dist > 1.0 and absf(off) < PI * 0.4:
 			var most := deg_to_rad(attack.steer) * delta
 			rotation.y += clampf(off, -most, most)
 	if attack.has("hop") and not _hopped and f >= attack.hop.from:
@@ -460,16 +514,14 @@ func _attack_step(aim: Vector3, dist: float, delta: float) -> void:
 			else:
 				_thud(global_position - global_basis.z * hit.reach * 0.75, hit.shake, 2.4)
 		if hit.has("sweep"):
-			# Moves with the body, since the swing lands mid-lunge.
-			var lead: float = Library.lunge_speed(attack, f) * 0.07
-			ShockRing.burst(get_parent(), global_position - global_basis.z * lead + Vector3(0, 1.3, 0), rotation.y, hit.reach, deg_to_rad(hit.arc), Color(1.0, 0.95, 0.85, 0.6), true)
+			ShockRing.swipe(self, 1.3, hit.reach, deg_to_rad(hit.arc), (hit.to - hit.from) / Library.FPS / _pace, hit.sweep, Color(1.0, 0.96, 0.88, 0.95))
 	if live == _landed or hit.has("thrown"):
 		return
 	if dist > hit.reach or absf(target.global_position.y - global_position.y) > 1.3:
 		return
 	if dist > 0.35 and (-global_basis.z).angle_to(aim) > deg_to_rad(hit.arc):
 		return
-	if target.take_hit(global_position, int(hit.damage), hit.knockback, Library.stagger(id, attack, live)):
+	if target.take_hit(global_position, int(hit.damage), hit.knockback, Library.stagger(id, attack, live), hit.get("mercy", -1.0)):
 		_landed = live
 
 
@@ -534,8 +586,8 @@ func _process(delta: float) -> void:
 	if _flash > 0.0:
 		_flash -= delta
 		if _flash <= 0.0:
-			Art.tint(_model, Color.TRANSPARENT)
-	_animate(delta)
+			Art.tint(_model, ICY if _chill_left > 0.0 and state != State.DEAD else Color.TRANSPARENT)
+	_animate(delta * _pace)
 	if kind.big:
 		_clear_the_view(delta)
 
@@ -577,9 +629,11 @@ func _animate(delta: float) -> void:
 	match state:
 		State.ATTACK:
 			# Sample between physics ticks, so swings stay smooth at any frame rate.
-			var f := frame() + Engine.get_physics_interpolation_fraction()
+			var f := frame() + Engine.get_physics_interpolation_fraction() * _pace
 			p = Library.sample(attack, f, rest)
 			weight = clampf(f / BLEND_FRAMES, 0.05, 1.0)
+			# Never step so far into a blow that it ends up inside the hunter.
+			p.room = _flat(target.global_position - global_position).length() - 0.62
 			tilt = 0.0
 			hop = 0.0
 		State.HURT, State.DEAD:
@@ -599,7 +653,7 @@ func _animate(delta: float) -> void:
 	elif state == State.DEAD:
 		# Tumble backward head over heels, around the middle of the body.
 		var spin := Basis(Vector3.RIGHT, _time * 11.0)
-		var pivot := Vector3(0, 0.55, 0)
+		var pivot := Vector3(0, kind.height * 0.47, 0)
 		_model.body.transform = Transform3D(spin, pivot - spin * pivot)
 	_model.fidget(_t, hop, run)
 	_model.sway(delta, speed)

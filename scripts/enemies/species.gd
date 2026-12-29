@@ -13,9 +13,9 @@ const BatModel = preload("res://scripts/enemies/bat_model.gd")
 ## turns while chasing. varied: picks at random among the attacks that suit the distance.
 ## shadow: how big it is on screen next to a goblin (for the Attack Lab's camera).
 const DEFAULTS := {
-	"height": 1.18, "radius": 0.26, "girth": 0.0, "push": 1.0, "big": false, "sight": 7.5,
+	"height": 0.98, "radius": 0.22, "girth": 0.0, "push": 1.0, "big": false, "sight": 7.5,
 	"walk": 4.6, "bounce": 0.07, "turn": 10.0, "speed": 4.6, "circle": 3.6, "ranged": false,
-	"varied": false, "rest": [0.5, 1.3], "shadow": 1.0, "flies": false,
+	"varied": false, "rest": [1.5, 2.3], "shadow": 1.0, "flies": false,
 }
 const BEAR := {
 	"name": "bear", "height": 2.3, "radius": 0.95, "girth": 0.85, "long": 0.9, "push": 0.12, "big": true, "sight": 13.0,
@@ -28,7 +28,7 @@ const TROLL := {
 	"rest": [0.5, 1.3], "shadow": 3.2,
 }
 const BAT := {
-	"name": "bat", "height": 0.5, "radius": 0.2, "girth": 0.3, "sight": 11.0, "shadow": 0.9, "flies": true,
+	"name": "bat", "height": 0.35, "radius": 0.14, "girth": 0.21, "sight": 11.0, "shadow": 0.63, "flies": true,
 }
 
 

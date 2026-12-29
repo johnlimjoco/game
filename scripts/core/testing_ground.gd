@@ -2,7 +2,7 @@ extends "res://scripts/core/main.gd"
 ## Testing ground: pick any mix of monsters and fight them in an empty, flat space. Open with F4 from the
 ## game, T or Enter from the Attack Lab, or
 ##   godot --path . res://scenes/testing_ground.tscn -- --mobs bear:1,bat:3 [--attack bear/charge]
-## Tab opens the menu, R starts the fight over.
+## Tab opens the menu, R starts the fight over. The weapons lie on the ground: walk up and press F.
 
 const Menu = preload("res://scripts/core/testing_menu.gd")
 const MobReadout = preload("res://scripts/core/mob_readout.gd")
@@ -13,12 +13,17 @@ const Art = preload("res://scripts/core/art.gd")
 
 const START := Vector3(0, 0.6, 10.0)
 const MOBS_AT := Vector3(0, 0, -3.0)
+## Where each weapon lies: spread out either side of where the hunter starts, a few steps ahead.
+const WEAPONS_AT := Vector3(0, 0, 7.4)
+const WEAPONS_APART := 1.7
 
 # Remembered when hopping to the Attack Lab and back.
-static var lineup := {"bear": 1}
+static var lineup := {"bearer": 1, "mauler": 1, "greybeard": 1, "sneak": 1, "chopper": 1, "lancer": 1}
 static var options := {"immortal": false, "peaceful": false, "zones": false, "slow": false, "returns": true}
-## Opens straight into the fight instead of the menu, when coming from an attack in the lab.
-static var skip_menu := false
+## Opens straight into the fight instead of the menu: the first time, and when coming from the lab.
+static var skip_menu := true
+## Monsters hold off until the first weapon has been picked up.
+static var _armed := false
 
 var menu: Control
 var _zones := ImmediateMesh.new()
@@ -37,7 +42,10 @@ func _ready() -> void:
 	i = args.find("--attack")
 	if i >= 0:
 		MobBand.only_attack = args[i + 1].get_slice("/", 1)
+	if not _been_here and not "--bot" in args:
+		Items.worn.main_hand = ""  # Opened on its own: start by choosing a weapon.
 	super()
+	_lay_out()
 	add_child(HitZone.surface(_zones))
 	var layer := CanvasLayer.new()
 	layer.layer = 3
@@ -53,6 +61,7 @@ func _ready() -> void:
 	if "--menu" in args:
 		menu.visible = true  # For pictures: doesn't stop the game.
 	if not skip_menu and _screenshot_path == "":
+		_wants_mouse = false
 		menu.open()
 	skip_menu = false
 
@@ -115,10 +124,21 @@ func _members() -> Array:
 
 
 func _hint() -> String:
-	var text := "TESTING GROUND     Tab menu   R restart fight   F2 attack lab   G full game   F3 stats"
+	var text := "TESTING GROUND     Tab menu   R restart fight   F2 attack lab   G full game   F3 stats     " + _fighting_hint()
 	if MobBand.only_attack != "":
 		text += "     only using: " + MobBand.only_attack
 	return text
+
+
+## One of every weapon on the ground, except what the hunter already has.
+func _lay_out() -> void:
+	for item in get_tree().get_nodes_in_group("pickups"):
+		item.remove_from_group("pickups")
+		item.queue_free()
+	var all := Items.in_slot("main_hand")
+	for i in all.size():
+		if all[i] != Items.worn.main_hand and not Items.carried(all[i]):
+			drop(all[i], WEAPONS_AT + Vector3((i - (all.size() - 1) * 0.5) * WEAPONS_APART, 0, 0))
 
 
 ## Everyone back to their places, with whoever is picked in the menu now.
@@ -129,6 +149,7 @@ func restart() -> void:
 	_band.members = _members()
 	_band.muster()
 	_hunter.revive(START)
+	_lay_out()
 	_hunter.rotation.y = 0.0
 	_behind_cam.yaw = 0.0
 	_behind_cam.snap()
@@ -136,8 +157,15 @@ func restart() -> void:
 	_hint_label.text = _hint()
 
 
+func _change_fighting() -> void:
+	super()
+	_last_health = _hunter.health
+	apply_options()
+
+
 func apply_options() -> void:
-	_band.peaceful = options.peaceful
+	_armed = _armed or Items.worn.main_hand != ""
+	_band.peaceful = options.peaceful or not _armed
 	_band.returns = options.returns
 	_band.respawn_delay = 3.0
 	_hunter.cannot_die = options.immortal
@@ -155,7 +183,7 @@ func _physics_process(delta: float) -> void:
 	_since_hurt = 0.0 if _hunter.health < _last_health else _since_hurt + delta
 	_last_health = _hunter.health
 	if options.immortal and _since_hurt > 2.0:
-		_hunter.health = _hunter.MAX_HEALTH
+		_hunter.health = _hunter.max_health
 
 
 func _process(delta: float) -> void:

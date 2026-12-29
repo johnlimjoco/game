@@ -33,7 +33,7 @@ func _draw() -> void:
 		var data := Library.monster(g.id)
 		draw_rect(Rect2(p.x - wide * 0.5 - 1, p.y - 1, wide + 2, 8), Color(0.05, 0.05, 0.07, 0.8))
 		draw_rect(Rect2(p.x - wide * 0.5, p.y, wide * clampf(g.health / float(data.health), 0, 1), 3), Color(0.85, 0.24, 0.2))
-		draw_rect(Rect2(p.x - wide * 0.5, p.y + 4, wide * clampf(g._poise / float(data.poise), 0, 1), 2), Color(0.9, 0.75, 0.35))
+		draw_rect(Rect2(p.x - wide * 0.5, p.y + 4, wide * g.poise_share(), 2), Color(0.9, 0.75, 0.35))
 		var text: String = g.id
 		if g.state == Mob.State.ATTACK:
 			text = g.attack.label

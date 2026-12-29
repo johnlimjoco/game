@@ -3,6 +3,8 @@ extends Node
 ##   mash     runs at the nearest goblin swinging nonstop
 ##   careful  stays out of reach, rolls through attacks, and only hits goblins that are
 ##            recovering, keeping enough stamina back for a roll
+##   caster   for the mage: backs away while charging fireballs, rolls through attacks, and
+##            uses frost when crowded
 ## Prints each round's outcome, then the totals, and quits.
 
 const Mob = preload("res://scripts/enemies/mob.gd")
@@ -46,6 +48,8 @@ func _physics_process(delta: float) -> void:
 		return
 	if style == "mash":
 		_mash(alive)
+	elif style == "caster":
+		_caster(alive)
 	else:
 		_careful(alive)
 
@@ -84,11 +88,44 @@ func _to(g: Node3D) -> Vector3:
 func _mash(alive: Array) -> void:
 	var to := _to(_nearest(alive))
 	hunter.test_dir = to.normalized() * (1.0 if to.length() > 1.1 else 0.11)
+	if hunter.skill == "whirl" and alive.filter(func(g): return _to(g).length() < 4.0).size() >= 2:
+		hunter.request_skill()
 	if to.length() < 2.2 and _tick % 10 == 0:
 		hunter.request_attack()
 
 
 func _careful(alive: Array) -> void:
+	if _dodge(alive):
+		return
+	var open := alive.filter(func(g): return g.state == Mob.State.HURT \
+		or (g.state == Mob.State.ATTACK and g.frame() > g.attack.hits[-1].to))
+	var threats := alive.filter(func(g): return g.state == Mob.State.ATTACK and g.frame() <= g.attack.hits[-1].to)
+	if not open.is_empty() and hunter.stamina > 45.0:
+		var g := _nearest(open)
+		var to := _to(g)
+		hunter.test_dir = to.normalized() * (1.0 if to.length() > 1.2 else 0.11)
+		# A leap covers the last stretch, but only when already running that way; an ordinary
+		# slash needs to be properly in reach.
+		var v := Vector3(hunter.velocity.x, 0.0, hunter.velocity.z)
+		var leaping: bool = v.length() > 5.0 and rad_to_deg(v.angle_to(to)) < hunter.running_attack_angle
+		if to.length() < (1.7 if leaping else 1.4) and not hunter.is_attacking() and threats.is_empty():
+			if hunter.skill == "whirl" and hunter.skill_wait <= 0.0 and alive.filter(func(m): return _to(m).length() < 4.0).size() >= 2:
+				hunter.request_skill()
+			else:
+				hunter.request_attack()
+		return
+	# Otherwise keep a little distance and wait for a swing.
+	var to := _to(_nearest(alive))
+	var gap := to.length() - 2.6
+	hunter.test_dir = to.normalized() * clampf(gap, -1.0, 1.0)
+	if hunter.global_position.length() > 16.0 and gap < 0.0:
+		hunter.test_dir = to.normalized().rotated(Vector3.UP, 1.4)
+	if hunter.test_dir.length() < 0.11:
+		hunter.test_dir = to.normalized() * 0.11
+
+
+## Roll through a swing about to land nearby. True if it did.
+func _dodge(alive: Array) -> bool:
 	# React to a swing about to land nearby, with a human-ish delay and some misses.
 	for g in alive:
 		if g.state != Mob.State.ATTACK:
@@ -105,26 +142,26 @@ func _careful(alive: Array) -> void:
 				if _rng.randf() < 0.85:
 					hunter.test_dir = _to(g).normalized().rotated(Vector3.UP, 0.8)
 					hunter.request_roll()
-					return
-	var open := alive.filter(func(g): return g.state == Mob.State.HURT \
-		or (g.state == Mob.State.ATTACK and g.frame() > g.attack.hits[-1].to))
-	var threats := alive.filter(func(g): return g.state == Mob.State.ATTACK and g.frame() <= g.attack.hits[-1].to)
-	if not open.is_empty() and hunter.stamina > 45.0:
-		var g := _nearest(open)
-		var to := _to(g)
-		hunter.test_dir = to.normalized() * (1.0 if to.length() > 1.2 else 0.11)
-		# A leap covers the last stretch, but only when already running that way; an ordinary
-		# slash needs to be properly in reach.
-		var v := Vector3(hunter.velocity.x, 0.0, hunter.velocity.z)
-		var leaping: bool = v.length() > 5.0 and rad_to_deg(v.angle_to(to)) < hunter.running_attack_angle
-		if to.length() < (1.7 if leaping else 1.4) and not hunter.is_attacking() and threats.is_empty():
-			hunter.request_attack()
+					return true
+	return false
+
+
+func _caster(alive: Array) -> void:
+	var near := _nearest(alive)
+	var to := _to(near)
+	hunter.test_target = near.global_position + near.velocity * (to.length() / 20.0) + Vector3(0, 0.0 if near.kind.flies else 0.7, 0)
+	if _dodge(alive):
 		return
-	# Otherwise keep a little distance and wait for a swing.
-	var to := _to(_nearest(alive))
-	var gap := to.length() - 2.6
-	hunter.test_dir = to.normalized() * clampf(gap, -1.0, 1.0)
-	if hunter.global_position.length() > 16.0 and gap < 0.0:
-		hunter.test_dir = to.normalized().rotated(Vector3.UP, 1.4)
-	if hunter.test_dir.length() < 0.11:
+	var close := alive.filter(func(g): return _to(g).length() < 4.5).size()
+	# Back off in an arc, or a wall ends the retreat.
+	hunter.test_dir = -to.normalized().rotated(Vector3.UP, 0.7) if to.length() < 8.0 else to.normalized() * 0.11
+	if hunter.is_charging():
+		if hunter.level() == 3 or to.length() < 3.0 or hunter.stamina < 26.0:
+			hunter.release_attack()
+	elif hunter.skill == "frost" and close >= 2 and hunter.skill_wait <= 0.0 and hunter.stamina > 40.0:
 		hunter.test_dir = to.normalized() * 0.11
+		hunter.request_skill()
+	elif to.length() > 5.5 and hunter.stamina > 60.0:
+		hunter.hold_attack()
+	elif to.length() > 2.5 and to.length() < 4.0 and hunter.stamina > 45.0 and not hunter.is_attacking():
+		hunter.request_attack()

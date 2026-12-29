@@ -34,6 +34,8 @@ void fragment() {
 	vec2 px = 1.0 / VIEWPORT_SIZE;
 	vec2 uv = SCREEN_UV;
 	float d = linear_depth(uv, INV_PROJECTION_MATRIX);
+	// Loose grass is too thin to outline: it would be nothing but outline.
+	bool thin = texture(normal_tex, uv).a < 0.02;
 	vec3 n = view_normal(uv);
 	vec2 offs[4] = { vec2(px.x, 0.0), vec2(-px.x, 0.0), vec2(0.0, px.y), vec2(0.0, -px.y) };
 	float depth_edge = 0.0;
@@ -56,5 +58,5 @@ void fragment() {
 		ALBEDO = highlight_color.rgb;
 		ALPHA = highlight_color.a;
 	}
-	ALPHA *= 1.0 - smoothstep(fade_start, fade_end, d);
+	ALPHA *= thin ? 0.0 : 1.0 - smoothstep(fade_start, fade_end, d);
 }

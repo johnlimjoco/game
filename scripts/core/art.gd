@@ -227,7 +227,10 @@ static func tint(node: Node, color: Color) -> void:
 		overlay.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		overlay.albedo_color = color
 	for mi: MeshInstance3D in node.find_children("*", "MeshInstance3D", true, false):
-		mi.material_overlay = overlay
+		if mi.has_method("tint"):
+			mi.tint(color)
+		else:
+			mi.material_overlay = overlay
 
 
 ## A burst of little balls that fly apart and shrink away: hit sparks and death smoke.

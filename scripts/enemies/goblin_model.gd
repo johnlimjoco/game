@@ -3,11 +3,17 @@ extends "res://scripts/enemies/mob_model.gd"
 ## Every goblin shares this rig and proportions; KINDS picks skin, horns, clothes and weapon.
 ## Faces local -Z, feet at y = 0, top of the skull at HEIGHT (horns and ears reach past it).
 
-## Three quarters of the hunter, who stands 1.57 m to the crown of the hood.
-const HEIGHT := 1.18
+## Half the hunter, who stands 1.57 m to the crown of the hood: eyes level with the hunter's belt.
+const HEIGHT := 0.98
+## From the concept's units to meters. The meshes are baked at this size: change both together.
+const SIZE := 0.67
+## Meters its body moves ahead of its feet' true spot as a blow lands. Only for looks.
+const STEP_IN := 0.28
+const RUST := Color(0.23, 0.185, 0.165)
+const BANNER := Color(0.27, 0.24, 0.29)
 
 ## How far along each weapon the warning glint appears.
-const GLINT_AT := {"sword": -0.6, "mace": -0.52, "flail": -0.4, "hatchet": -0.34, "axe": -0.6, "spear": -0.95}
+const GLINT_AT := {"sword": -0.55, "mace": -0.55, "flail": -0.4, "hatchet": -0.32, "axe": -0.5, "spear": -1.2}
 
 ## speed (m/s, default 4.6) and circle (m, default 3.6) set how a goblin moves while waiting;
 ## ranged ones pick whichever attack suits the distance and may jump the queue on a hunter
@@ -26,214 +32,108 @@ const KINDS := [
 	# Reads as a muted #cb4154 in clear daylight; the rainy light cools and darkens it.
 	{"name": "lancer", "skin": Color("b84a54"), "cloth": Color(0.25, 0.23, 0.27),
 		"horns": "mohawk", "weapon": "spear", "off": "", "wide": 1.1, "hair": Color(0.10, 0.09, 0.13),
-		"speed": 5.4, "circle": 4.6, "ranged": true, "rest": [1.6, 2.8]},
+		"speed": 5.4, "circle": 4.6, "ranged": true, "rest": [2.6, 3.8]},
 ]
 
 var _chain: Node3D  # Flail chain, swinging from the end of the shaft.
 var _cloth: ImmediateMesh
 var _cloth_t := 0.0
+var _step := 0.0
 var _fling := 0.0  # How straight the flail chain is flung out.
 
+static var _paints := {}  # One painted material for each kind.
 
+
+## The parts are sculpted and painted from the concept art (see concepts/source/goblins.gd) and
+## baked into one library of meshes per goblin. This only hangs them on the joints.
 func build(which: Dictionary) -> void:
 	kind = which
-	var skin: Color = kind.skin
-	var cloth: Color = kind.cloth
 	var wide: float = kind.wide
+	var parts: MeshLibrary = load("res://assets/models/goblins/%s.res" % kind.name)
 	body = _joint(self, Vector3.ZERO)
-	for side in [-1.0, 1.0]:
-		# Stubby legs and big bare feet.
-		var hip := _joint(body, Vector3(side * 0.1 * wide, 0.3, 0))
-		Art.capsule(hip, Vector3.ZERO, Vector3(0, -0.21, 0), 0.066, skin)
-		Art.cylinder(hip, 0.078, 0.078, 0.07, Vector3(0, -0.15, 0), LEATHER)
-		Art.soft(hip, Vector3(0.15, 0.085, 0.24), Vector3(0, -0.252, -0.05), skin)
-		for toe in [-1.0, 0.0, 1.0]:
-			Art.cylinder(hip, 0.02, 0.0, 0.06, Vector3(toe * 0.045, -0.262, -0.185), BONE, 4, Vector3(-90, 0, 0))
+	_part(parts, "body", body)
+	for i in 2:
+		var side := -1.0 if i == 0 else 1.0
+		var hip := _joint(body, Vector3(side * 0.105 * wide, 0.60, 0.03) * SIZE)
+		_part(parts, "leg%d" % i, hip)
 		legs.append(hip)
-	# Pot belly in a ragged tunic with a torn hem, belt and tooth buckle.
-	Art.sphere(body, 0.2, Vector3(0, 0.43, -0.01), cloth, Vector3(wide, 0.95, 0.92))
-	Art.sphere(body, 0.15, Vector3(0, 0.56, 0), skin, Vector3(wide * 1.1, 0.7, 0.9))
-	for k in 9:
-		var a := TAU * k / 9.0
-		Art.cylinder(body, 0.0, 0.085, 0.13 + 0.05 * (k % 3), Vector3(sin(a) * 0.165 * wide, 0.28, cos(a) * 0.15), cloth, 5)
-	Art.cylinder(body, 0.208, 0.208, 0.06, Vector3(0, 0.38, -0.01), LEATHER).scale = Vector3(wide, 1, 0.93)
-	Art.soft(body, Vector3(0.09, 0.08, 0.05), Vector3(0, 0.38, -0.205), BONE)
-	# Strap across the chest.
-	Art.soft(body, Vector3(0.05, 0.36, 0.05), Vector3(0.02, 0.5, -0.175), LEATHER, Vector3(8, 0, 42))
-	for side in [-1.0, 1.0]:
-		var shoulder := _joint(body, Vector3(side * 0.19 * wide, 0.57, 0))
-		Art.capsule(shoulder, Vector3.ZERO, Vector3(0, -0.14, 0), 0.045, skin)
-		var elbow := _joint(shoulder, Vector3(0, -0.15, 0))
-		Art.capsule(elbow, Vector3.ZERO, Vector3(0, -0.12, 0), 0.05, skin)
-		Art.cylinder(elbow, 0.063, 0.058, 0.08, Vector3(0, -0.08, 0), LEATHER)
-		Art.sphere(elbow, 0.068, Vector3(0, -0.18, 0), skin, Vector3(1, 1, 1.1), 6)
+		var shoulder := _joint(body, Vector3(side * 0.245 * wide, 0.96, -0.015) * SIZE)
+		_part(parts, "arm%d" % i, shoulder)
+		var elbow := _joint(shoulder, Vector3(0, -0.24, 0) * SIZE)
+		_part(parts, "fore%d" % i, elbow)
+		var wrist := _joint(elbow, Vector3(0, -0.22, 0) * SIZE)
+		_part(parts, "hand%d" % i, wrist)
 		arms.append(shoulder)
 		elbows.append(elbow)
-		wrists.append(_joint(elbow, Vector3(0, -0.18, 0)))
-	_build_head(skin)
-	_build_weapon(wrists[1], kind.weapon)
-	if kind.off == "shield":
-		_build_shield(wrists[0])
-	elif kind.off == "banner":
+		wrists.append(wrist)
+	head = _joint(body, Vector3(0, 1.10, -0.12) * SIZE)
+	_part(parts, "head", head)
+	mouth = _joint(head, Vector3(0, 0.035, -0.075) * SIZE)
+	_part(parts, "mouth", mouth)
+	for i in 2:
+		var side := -1.0 if i == 0 else 1.0
+		var ear := _joint(head, Vector3(side * 0.175 * lerpf(1.0, wide, 0.7), 0.155, -0.055) * SIZE)
+		_part(parts, "ear%d" % i, ear)
+		ears.append(ear)
+	if kind.weapon == "flail":
+		_chain = _joint(wrists[1], Vector3(0, -0.36, 0.092) * SIZE)
+		for k in 4:
+			Art.sphere(_chain, 0.016, Vector3(0, -0.02 - k * 0.036, 0), IRON, Vector3(1, 1.3, 1), 6)
+		_spiked_ball(_chain, Vector3(0, -0.21, 0), 0.062)
+	if kind.off == "banner":
 		_build_banner(wrists[0])
 	_bake_joints()
-	_add_glint(wrists[1], Vector3(0, GLINT_AT[kind.weapon], 0))
+	_add_glint(wrists[1], Vector3(0, GLINT_AT[kind.weapon], 0.092) * SIZE, 0.8)
 
 
-func _build_head(skin: Color) -> void:
-	var shade := Art.shade(skin, 0.78)
-	head = _joint(body, Vector3(0, 0.64, 0))
-	# Wide skull and jowly jaw.
-	Art.sphere(head, 0.26, Vector3(0, 0.27, 0), skin, Vector3(1.16, 1.04, 1.0), 10)
-	Art.soft(head, Vector3(0.5, 0.26, 0.42), Vector3(0, 0.14, -0.02), skin)
-	for side in [-1.0, 1.0]:
-		# Saucer eyes with pin pupils and a heavy brow.
-		Art.sphere(head, 0.092, Vector3(side * 0.125, 0.315, -0.205), EYE, Vector3(1, 1, 0.75), 8)
-		Art.sphere(head, 0.034, Vector3(side * 0.112, 0.31, -0.268), DARK, Vector3(1, 1, 0.6), 6)
-		Art.soft(head, Vector3(0.2, 0.05, 0.1), Vector3(side * 0.13, 0.405, -0.2), shade, Vector3(0, 0, side * 20))
-		# Long ears, dark on the inside.
-		var ear := _joint(head, Vector3(side * 0.27, 0.27, 0.02))
-		ear.rotation_degrees = Vector3(0, 0, side * -68)
-		Art.cylinder(ear, 0.085, 0.0, 0.34, Vector3(0, 0.15, 0), skin, 8).scale = Vector3(1, 1, 0.4)
-		Art.cylinder(ear, 0.055, 0.0, 0.24, Vector3(0, 0.13, -0.02), shade, 8).scale = Vector3(1, 1, 0.4)
-		ears.append(ear)
-	# Pointed nose.
-	Art.cylinder(head, 0.05, 0.012, 0.16, Vector3(0, 0.25, -0.31), shade, 6, Vector3(-78, 0, 0))
-	# Big mouth that stretches open, with mismatched fangs.
-	mouth = _joint(head, Vector3(0, 0.115, -0.205))
-	Art.soft(mouth, Vector3(0.32, 0.15, 0.11), Vector3.ZERO, MOUTH)
-	Art.soft(mouth, Vector3(0.16, 0.05, 0.09), Vector3(0, -0.045, -0.022), TONGUE)
-	for k in 5:
-		var x := (k - 2) * 0.062
-		var z := -0.052 + absf(x) * 0.18
-		var long := 0.075 if k % 2 == 1 else 0.05
-		Art.cylinder(mouth, 0.0, 0.022, long, Vector3(x, 0.066 - long * 0.5 - absf(x) * 0.12, z), BONE, 4)
-		if k % 2 == 0:
-			Art.cylinder(mouth, 0.02, 0.0, 0.055, Vector3(x * 0.8, -0.045 + absf(x) * 0.1, z), BONE, 4)
-	if kind.has("beard"):
-		for k in 7:
-			var a := (k - 3) * 0.42
-			Art.cylinder(head, 0.0, 0.085, 0.24 - absf(k - 3) * 0.02, Vector3(sin(a) * 0.23, -0.02 + absf(a) * 0.07, -cos(a) * 0.19), kind.beard, 6, Vector3(12, 0, sin(a) * 18))
-		for side in [-1.0, 1.0]:
-			Art.soft(head, Vector3(0.17, 0.06, 0.08), Vector3(side * 0.085, 0.2, -0.265), kind.beard, Vector3(0, 0, side * -14))
-	match kind.horns:
-		"pair":
-			for side in [-1.0, 1.0]:
-				_horn([Vector3(side * 0.15, 0.48, 0), Vector3(side * 0.25, 0.6, 0.02), Vector3(side * 0.25, 0.74, -0.04)], 0.052)
-		"stubs":
-			for side in [-1.0, 1.0]:
-				_horn([Vector3(side * 0.12, 0.49, -0.08), Vector3(side * 0.15, 0.63, -0.1)], 0.045)
-			_horn([Vector3(0, 0.52, 0), Vector3(0, 0.64, 0.02)], 0.04)
-		"single":
-			_horn([Vector3(0, 0.49, -0.1), Vector3(0.01, 0.63, -0.15), Vector3(0, 0.75, -0.12)], 0.055)
-		"topknot":
-			Art.cylinder(head, 0.045, 0.05, 0.07, Vector3(0, 0.56, 0.03), LEATHER)
-			for k in 5:
-				var a := TAU * k / 5.0
-				Art.cylinder(head, 0.045, 0.0, 0.2, Vector3(sin(a) * 0.035, 0.66, 0.05 + cos(a) * 0.035), kind.beard, 5, Vector3(cos(a) * 22 + 12, 0, -sin(a) * 22))
-		"mohawk":
-			# A crest of stiff spikes from the brow over the crown to the nape.
-			for k in 9:
-				var a := lerpf(-0.85, 1.9, k / 8.0)  # Angle over the top of the skull.
-				var out := Vector3(0, cos(a), sin(a))
-				var root := Vector3(0, 0.27, 0) + out * 0.245
-				var tall := 0.17 + 0.09 * sin(PI * k / 8.0)
-				var spike := Art.cylinder(head, 0.062, 0.0, 1.0, Vector3.ZERO, kind.hair, 6)
-				Art.place_between(spike, root, root + (out + Vector3(0, 0.1, 0.25)).normalized() * tall)
-				Art.sphere(head, 0.05, root, kind.hair, Vector3(0.75, 0.9, 1.2), 6)
-		"helmet":
-			Art.sphere(head, 0.272, Vector3(0, 0.34, 0.015), IRON, Vector3(1.14, 0.86, 1.0), 10)
-			Art.cylinder(head, 0.318, 0.318, 0.05, Vector3(0, 0.41, 0.01), IRON_DARK, 10).scale = Vector3(1, 1, 0.88)
-			for side in [-1.0, 1.0]:
-				_horn([Vector3(side * 0.26, 0.46, 0.02), Vector3(side * 0.4, 0.52, 0.02), Vector3(side * 0.43, 0.66, 0)], 0.06)
+## The goblin's right side is its +X, so part 0 of a pair is the left one.
+func _part(parts: MeshLibrary, id: String, joint: Node3D) -> void:
+	if not _paints.has(kind.name):
+		_paints[kind.name] = ShaderMaterial.new()
+		_paints[kind.name].shader = preload("res://shaders/painted.gdshader")
+		_paints[kind.name].set_shader_parameter("paint", parts.get_meta("paint"))
+	var holder := _joint(joint, Vector3.ZERO)  # Kept out of _bake_joints, which would melt it down.
+	holder.set_meta("sculpted", true)
+	var mi := MeshInstance3D.new()
+	mi.mesh = parts.get_item_mesh(parts.find_item_by_name(id))
+	mi.material_override = _paints[kind.name]
+	holder.add_child(mi)
 
 
-## Weapons run along -Y from the hand, continuing the forearm, like the hunter's sword.
-func _build_weapon(hand: Node3D, weapon: String) -> void:
-	match weapon:
-		"sword":
-			# A crooked blade, hammered out of a few mismatched pieces.
-			Art.cylinder(hand, 0.02, 0.02, 0.16, Vector3.ZERO, LEATHER, 5)
-			Art.soft(hand, Vector3(0.2, 0.045, 0.06), Vector3(0, -0.09, 0), IRON_DARK)
-			for k in 5:
-				Art.soft(hand, Vector3(0.1 - k * 0.012, 0.16, 0.025), Vector3(0, -0.17 - k * 0.1, 0.018 * (1 if k % 2 == 0 else -1)), IRON, Vector3(0, 90, 16 * (1 if k % 2 == 0 else -1)))
-		"mace":
-			_shaft(hand, 0.5)
-			_spiked_ball(hand, Vector3(0, -0.52, 0), 0.1)
-		"flail":
-			_shaft(hand, 0.34)
-			_chain = _joint(hand, Vector3(0, -0.34, 0))
-			for k in 4:
-				Art.sphere(_chain, 0.022, Vector3(0, -0.03 - k * 0.05, 0), IRON, Vector3(1, 1.3, 1), 6)
-			_spiked_ball(_chain, Vector3(0, -0.3, 0), 0.09)
-		"hatchet":
-			_shaft(hand, 0.36)
-			_axe_blade(hand, -0.31, 1.0, 0.85)
-		"spear":
-			# Gripped past the middle: a long reach in front, the butt trailing behind.
-			Art.cylinder(hand, 0.02, 0.022, 1.4, Vector3(0, -0.25, 0), WOOD, 6)
-			Art.cylinder(hand, 0.03, 0.03, 0.16, Vector3.ZERO, LEATHER, 6)
-			Art.cylinder(hand, 0.034, 0.028, 0.09, Vector3(0, -0.9, 0), IRON_DARK, 6)
-			Art.cylinder(hand, 0.0, 0.058, 0.24, Vector3(0, -1.06, 0), IRON, 4).scale = Vector3(1, 1, 0.4)
-			Art.cylinder(hand, 0.058, 0.03, 0.06, Vector3(0, -0.92, 0), IRON, 4).scale = Vector3(1, 1, 0.4)
-			for k in 3:
-				Art.soft(hand, Vector3(0.035, 0.15, 0.02), Vector3((k - 1) * 0.03, -0.8, 0.03), CLOTH, Vector3(0, 0, (k - 1) * 16))
-		"axe":
-			_shaft(hand, 0.66)
-			_axe_blade(hand, -0.58, 1.0, 1.2)
-			_axe_blade(hand, -0.58, -1.0, 1.2)
-			Art.cylinder(hand, 0.0, 0.03, 0.12, Vector3(0, -0.72, 0), IRON, 5)
-
-
-func _shaft(hand: Node3D, length: float) -> void:
-	Art.cylinder(hand, 0.022, 0.026, length + 0.1, Vector3(0, -length * 0.5 + 0.05, 0), WOOD, 6)
-	Art.cylinder(hand, 0.031, 0.031, 0.1, Vector3.ZERO, LEATHER, 6)
+func _bake_joints() -> void:
+	for joint in _joints(self):
+		if not joint.has_meta("sculpted"):
+			Art.bake(joint)
 
 
 func _spiked_ball(parent: Node3D, at: Vector3, radius: float) -> void:
-	Art.sphere(parent, radius, at, IRON_DARK)
+	Art.sphere(parent, radius, at, RUST)
 	for dir in [Vector3.UP, Vector3.DOWN, Vector3.LEFT, Vector3.RIGHT, Vector3.FORWARD, Vector3.BACK,
 			Vector3(1, 1, 1), Vector3(-1, 1, 1), Vector3(1, -1, 1), Vector3(1, 1, -1),
 			Vector3(-1, -1, 1), Vector3(-1, 1, -1), Vector3(1, -1, -1), Vector3(-1, -1, -1)]:
 		var d: Vector3 = dir.normalized()
-		Art.place_between(Art.cylinder(parent, radius * 0.28, 0.0, 1.0, Vector3.ZERO, BONE, 4), at + d * radius * 0.85, at + d * radius * 1.65)
-
-
-## A flared axe head; `side` -1 or 1 picks the edge it faces along Z.
-func _axe_blade(hand: Node3D, y: float, side: float, s: float) -> void:
-	for k in 3:
-		var reach := 0.05 + k * 0.045
-		Art.soft(hand, Vector3(0.03, (0.07 + k * 0.065) * s, 0.06 * s), Vector3(0, y, -side * reach * s), IRON_DARK if k == 0 else IRON)
-
-
-func _build_shield(hand: Node3D) -> void:
-	Art.cylinder(hand, 0.2, 0.2, 0.035, Vector3(0, -0.08, 0), IRON_DARK, 10)
-	Art.cylinder(hand, 0.175, 0.175, 0.04, Vector3(0, -0.085, 0), WOOD, 10)
-	Art.sphere(hand, 0.055, Vector3(0, -0.11, 0), IRON)
-	for k in 6:
-		var a := TAU * k / 6.0
-		Art.sphere(hand, 0.018, Vector3(cos(a) * 0.14, -0.105, sin(a) * 0.14), IRON, Vector3.ONE, 6)
+		Art.place_between(Art.cylinder(parent, radius * 0.28, 0.0, 1.0, Vector3.ZERO, IRON, 4), at + d * radius * 0.85, at + d * radius * 1.65)
 
 
 func _build_banner(hand: Node3D) -> void:
-	Art.cylinder(hand, 0.02, 0.024, 1.15, Vector3(0, -0.4, 0), WOOD, 6)
-	for y in [-0.6, -0.92]:
-		Art.cylinder(hand, 0.034, 0.034, 0.05, Vector3(0, y, 0), LEATHER, 6)
-	Art.cylinder(hand, 0.0, 0.035, 0.13, Vector3(0, -1.03, 0), BONE, 5)
 	_cloth = ImmediateMesh.new()
 	var flag := MeshInstance3D.new()
 	flag.mesh = _cloth
-	flag.material_override = Art.mat_double(CLOTH)
+	flag.material_override = Art.mat_double(BANNER)
 	# Added below a plain joint, so baking leaves the moving cloth alone.
-	var holder := _joint(hand, Vector3.ZERO)
-	holder.set_meta("cloth", true)
-	Art.cylinder(holder, 0.026, 0.026, 0.02, Vector3(0, -0.5, 0), LEATHER, 6)
+	var holder := _joint(hand, Vector3(0, 0.05, 0.092) * SIZE)
+	holder.scale = Vector3.ONE * 0.62
 	flag.set_meta("joint", true)
 	holder.add_child(flag)
 
 
 func apply_pose(p: Dictionary, weight: float, lift := 0.0, tilt := 0.0) -> void:
 	super(p, weight, lift, tilt)
+	# Short arms: it throws its whole body into a blow, so the weapon gets as far as the hit does.
+	_step = lerpf(_step, minf(STEP_IN * p.get("step", 0.0), maxf(p.get("room", STEP_IN), 0.0)), weight)
+	body.position.z = -_step
+	legs[0].rotation.x += _step * 0.9
+	legs[1].rotation.x -= _step * 0.9
 	_fling = lerpf(_fling, p.chain, weight)
 	if kind.off == "banner":
 		# Cancel out the arm and body angles, so the pole stays upright.
@@ -246,8 +146,8 @@ func move_pose(p: Dictionary, step: float, run: float, t: float, eager: bool) ->
 	p.gape += 0.12 * sin(t * 3.0)
 	p.sx += step * 23.0 * run
 	p.lx -= step * 34.0 * run
-	p.legl = step * 54.0 * run
-	p.legr = -step * 54.0 * run
+	p.legl = step * 42.0 * run
+	p.legr = -step * 42.0 * run
 	if eager and run > 0.5:
 		# Charging: weapon waved overhead, yelling.
 		p.sx = 149.0 + step * 14.0
@@ -263,7 +163,7 @@ func fidget(t: float, hop: float, run: float) -> void:
 	head.rotation.z += sin(t * 1.7) * 0.08
 	for i in 2:
 		var side := -1.0 if i == 0 else 1.0
-		ears[i].rotation.z = side * (deg_to_rad(-68.0) + sin(t * 4.0 + i) * 0.06 + hop * 5.0 - 0.15 * run)
+		ears[i].rotation.z = side * (sin(t * 4.0 + i) * 0.06 + hop * 5.0 - 0.15 * run)
 
 
 ## Fill in the free arm for goblins that always carry something in it.

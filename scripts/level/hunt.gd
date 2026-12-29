@@ -18,6 +18,9 @@ const BAT_WAKE_RANGE := 55.0
 const BATS := 4  # In each colony.
 ## Health lost to a fall into the river or the depths of the caves.
 const FALL_COST := 20
+## How wide the hunter is to the tall grass, from the middle. A little under the cloak, so the
+## grass touches it.
+const HUNTER_TREAD := 0.26
 
 var _level: Level
 var _light: PlaceLight
@@ -51,6 +54,7 @@ func _ready() -> void:
 	print("level built in %.1f s" % ((Time.get_ticks_msec() - began) / 1000.0))
 	_rests = [_level.field_trail[3], _level.field_trail[-1], _level.climb[0], _level.cave_mouth + (_level.east_trail[-8] - _level.cave_mouth), _level.plateau]
 	super()
+	_level.grass.sun = _sun
 	_light = PlaceLight.new()
 	_light.level = _level
 	_light.camera = _behind_cam
@@ -161,13 +165,14 @@ func _add_goblins() -> void:
 
 
 func _hint() -> String:
-	return "WASD run   Space jump   Shift roll   Click attack   Mouse look   1-9 travel   F2 attack lab   F3 stats   Esc free mouse"
+	return "WASD run   Space jump   Shift roll   " + _fighting_hint() + "   Mouse look   1-9 travel   F2 attack lab   F3 stats   Esc free mouse"
 
 
 func _physics_process(delta: float) -> void:
 	var at := _hunter.global_position
 	for band in _bands:
 		band.set_awake(band.distance_to(at) < band.wake_range)
+	_tread_grass(at)
 	for i in range(_rest + 1, _rests.size()):
 		if _rests[i].distance_to(at) < 14.0:
 			_rest = i
@@ -182,6 +187,22 @@ func _physics_process(delta: float) -> void:
 		_footing.append(at)
 		if _footing.size() > 5:
 			_footing.pop_front()
+
+
+## Everyone on foot near the hunter parts the tall grass, which closes again behind them.
+func _tread_grass(at: Vector3) -> void:
+	if Engine.get_physics_frames() % 2 != 0:
+		return
+	_level.grass.remember_around(at)
+	_level.grass.press(at, HUNTER_TREAD, _hunter.velocity)
+	for band in _bands:
+		if not band.visible:
+			continue
+		for mob: CharacterBody3D in band.mobs:
+			if mob.is_alive() and not mob.kind.flies and mob.global_position.distance_to(at) < 20.0:
+				_level.grass.press(mob.global_position, maxf(mob.kind.radius, mob.kind.girth), mob.velocity)
+				if mob.kind.height < 1.5:
+					_level.grass.dip_around(mob)
 
 
 ## Fell somewhere with no way out: back to safe ground a couple of seconds ago, a bit battered.

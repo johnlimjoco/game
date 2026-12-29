@@ -56,7 +56,7 @@ func _bar(at: Vector2, height: float, color: Color, border: float) -> ColorRect:
 
 
 func _process(delta: float) -> void:
-	_health.size.x = WIDTH * hunter.health / hunter.MAX_HEALTH
+	_health.size.x = WIDTH * hunter.health / hunter.max_health
 	_health_lag.size.x = maxf(move_toward(_health_lag.size.x, _health.size.x, 60.0 * delta), _health.size.x)
 	_stamina.size.x = WIDTH * hunter.stamina / hunter.MAX_STAMINA
 	# When poise breaks the bar shows empty for a moment before it comes back.

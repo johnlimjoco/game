@@ -1,5 +1,6 @@
 extends CharacterBody3D
-## Playable placeholder hunter: a ranger in moss green whose face is lost in the shadow of
+## The playable hunter, here with a sword; other weapons extend this (see scripts/items/items.gd).
+## A ranger in moss green whose face is lost in the shadow of
 ## a deep hood, only the eyes showing, with leather belts, bracers and boots and a broad sword.
 ## Run (walk with a light stick tilt), jump, dodge roll and sword attacks, camera-relative, all animated by code.
 ## Faces local -Z.
@@ -8,19 +9,14 @@ const Art = preload("res://scripts/core/art.gd")
 const Moves = preload("res://scripts/hunter/sword_moves.gd")
 const Stagger = preload("res://scripts/combat/stagger.gd")
 const Stepper = preload("res://scripts/core/stepper.gd")
+const HunterModel = preload("res://scripts/hunter/hunter_model.gd")
 
-const CLOAK := Color(0.30, 0.40, 0.22)
-const CLOAK_DARK := Color(0.19, 0.26, 0.15)
-const LEATHER := Color(0.42, 0.29, 0.18)
-const LEATHER_DARK := Color(0.26, 0.18, 0.12)
-const CLOTH := Color(0.32, 0.30, 0.24)
-const SHADOW := Color(0.035, 0.04, 0.045)
-const EYES := Color(0.93, 0.97, 0.92)
-const TUNIC := Color(0.36, 0.40, 0.25)
-const TRIM := Color(0.50, 0.56, 0.38)
+const LEATHER := Color(0.29, 0.22, 0.165)
+const LEATHER_DARK := Color(0.20, 0.155, 0.125)
 const METAL := Color(0.50, 0.50, 0.52)
-const BRASS := Color(0.72, 0.56, 0.30)
+const BRASS := Color(0.46, 0.38, 0.24)
 const BLADE := Color(0.78, 0.80, 0.84)
+const WHIRL_GRIP := Color(0.42, 0.15, 0.13)
 const TRAIL := Color(1.0, 0.97, 0.9)
 ## How many frames of blade positions the swing trail keeps.
 const TRAIL_LENGTH := 9
@@ -52,6 +48,9 @@ const TRAIL_SUBDIV := 5
 @export var sheathe_delay := 4.0
 ## Above this fraction of run speed, attacking starts the leaping running attack.
 @export var running_attack_speed := 0.75
+## ...but only after running this many meters without stopping, swinging or rolling, so that
+## attacking while holding forward gives the combo.
+@export var running_attack_run_up := 1.35
 ## The running attack also needs the camera to face within this many degrees of the way the
 ## hunter is running. Running diagonally is exactly 45, hence the little slack.
 @export var running_attack_angle := 45.0
@@ -65,6 +64,11 @@ const MAX_HEALTH := 100
 const BASE_POISE := 40.0  # Without any armor.
 ## Distance from the hunter's center to an enemy's at which the sword connects.
 const SWORD_REACH := 1.65
+## Length of the blade, guard to point, before the sword's own 0.8 scale. Only the look: how far
+## a swing hits is SWORD_REACH.
+const BLADE_LENGTH := 1.125
+const BLADE_TOP := -0.1  # Where it leaves the guard; it runs down -Y.
+const POINT_LENGTH := 0.17
 ## Seconds out of control after being knocked back.
 const KNOCKBACK_TIME := 0.75
 ## Seconds without being hit before poise starts to refill, and how fast it does (per second).
@@ -82,9 +86,19 @@ const STAMINA_DELAY := 0.65  # Seconds after spending before it starts to refill
 const ROLL_COST := 24.0
 const JUMP_COST := 12.0
 
+## Which item is in hand, and its skill (see scripts/items/items.gd).
+var weapon := "sword"
+var skill := ""
+var skill_time := 0.0  # Seconds between uses.
+var skill_wait := 0.0  # Seconds until it can be used again.
+var _skill_buffer := 0.0
+var _after_skill := ""  # The swing that follows it.
+
 ## Set by equipment later: heavier weapons do more stagger damage, heavier armor adds poise.
 var weapon_weight := 27.0
 var max_poise := BASE_POISE
+var max_health := MAX_HEALTH
+var stamina_regen := STAMINA_REGEN
 
 var health := MAX_HEALTH
 ## Worn away by stagger damage; when it's spent the hunter is knocked back.
@@ -107,13 +121,16 @@ var test_input := Vector2.ZERO
 var test_dir := Vector3.ZERO
 
 var _body: Node3D
-var _cloak: Node3D
+var _look: Skeleton3D  # The sculpted model that follows the joints below.
+## What the hunter wears. Weapons don't change it; F6 swaps it until there is equipment.
+static var outfit := "ranger"
 var _legs: Array[Node3D] = []  # Hip pivots.
 var _knees: Array[Node3D] = []
 var _ankles: Array[Node3D] = []
 var _head: Node3D  # Neck pivot.
 var _arms: Array[Node3D] = []  # Shoulder pivots.
 var _elbows: Array[Node3D] = []
+var _wrists: Array[Node3D] = []
 var _t := 0.0
 var _stride := 0.0
 var _jump_buffer := 0.0  # Seconds left on a jump press that hasn't happened yet.
@@ -132,6 +149,7 @@ var _attack_t := 0.0  # Seconds into the move.
 var _attack_dir := Vector3.FORWARD
 var _aim := Vector3.FORWARD  # Where the next swing will go: the way the camera faces.
 var _attack_buffer := 0.0
+var _run_up := 0.0  # Meters run since the last stop, swing or roll.
 var _combo_next := ""  # Move a press continues with shortly after a move ends.
 var _combo_window := 0.0
 var _attack_w := 0.0  # Blend weight of the attack pose over the locomotion pose.
@@ -155,16 +173,27 @@ var _flash := 0.0
 var _trail_points: Array = []  # [base, tip] world positions, newest last.
 
 ## Leg-cycle radians per meter travelled, tuned so planted feet don't slide.
-const STRIDE_RATE := 3.0
+const STRIDE_RATE := 2.5
 
 # Standing guard: knees bent, left foot forward, shoulders turned, eyes ahead.
-const THIGH := 0.3
-const SHIN := 0.21  # Knee to ankle.
-const HIP_HEIGHT := 0.62
-const ANKLE_HEIGHT := 0.11
-const GUARD_CROUCH := 0.085
-const GUARD_FEET := [0.19, -0.16]  # How far forward each foot stands (left, right).
-const GUARD_SPREAD := 0.16
+const THIGH := 0.335
+const SHIN := 0.343  # Knee to ankle.
+const HIP_HEIGHT := 0.755
+const ANKLE_HEIGHT := 0.077
+const UPPER_ARM := 0.223
+const FOREARM := 0.216
+const SHOULDER := Vector3(0.191, 1.126, 0.008)
+const NECK := Vector3(0, 1.247, 0)
+## The middle of the closed right fist, from the wrist.
+const FIST := Vector3(-0.027, -0.095, 0.0)
+const MOST_WRIST := 1.25
+## The poses were drawn for a hunter with shorter legs. Points of that frame and of this one,
+## [height, thickness], for keeping whichever is lowest just as far off the ground.
+const DRAWN_FOR := {"hip": 0.62, "thigh": 0.3, "shin": 0.21, "sole": 0.11, "trunk": [[0.62, 0.13], [1.0, 0.14], [1.32, 0.2]]}
+const FRAME := {"hip": HIP_HEIGHT, "thigh": THIGH, "shin": SHIN, "sole": ANKLE_HEIGHT, "trunk": [[0.755, 0.12], [1.126, 0.13], [1.40, 0.17]]}
+const GUARD_CROUCH := 0.10
+const GUARD_FEET := [0.23, -0.19]  # How far forward each foot stands (left, right).
+const GUARD_SPREAD := 0.14
 const GUARD_TWIST := -0.38
 const GUARD_LEAN := -0.13
 ## The sword stays out while an enemy is this close.
@@ -191,126 +220,24 @@ func _ready() -> void:
 	_build_model()
 
 
+## The joints every animation turns. The model only follows them.
 func _build_model() -> void:
-	# Chunky storybook proportions, about four heads tall: big hooded head,
-	# short sturdy legs, big boots, and a short cloak that ends at the hips
-	# so the legs and their contact with the ground are always visible.
 	_body = Node3D.new()
 	add_child(_body)
-	# Legs: thigh -> knee joint -> boot. Foot soles sit at y = 0 when standing.
 	for side in [-1.0, 1.0]:
-		var hip := Node3D.new()
-		hip.position = Vector3(side * 0.11, 0.62, 0)
-		_body.add_child(hip)
-		Art.capsule(hip, Vector3.ZERO, Vector3(0, -0.28, 0), 0.085, CLOTH)
-		var knee := Node3D.new()
-		knee.position = Vector3(0, -0.3, 0)
-		hip.add_child(knee)
-		Art.capsule(knee, Vector3(0, -0.02, 0), Vector3(0, -0.2, 0), 0.092, LEATHER_DARK)
-		Art.cylinder(knee, 0.098, 0.112, 0.07, Vector3(0, -0.06, 0), LEATHER)
-		Art.soft(knee, Vector3(0.19, 0.035, 0.2), Vector3(0, -0.2, -0.01), LEATHER)
-		var ankle := Node3D.new()
-		ankle.position = Vector3(0, -SHIN, 0)
-		knee.add_child(ankle)
-		Art.soft(ankle, Vector3(0.16, 0.11, 0.27), Vector3(0, SHIN - 0.26, -0.05), LEATHER_DARK)
-		_ankles.append(ankle)
+		var hip := _pivot(_body, Vector3(side * 0.081, HIP_HEIGHT, 0))
+		var knee := _pivot(hip, Vector3(0, -THIGH, 0))
 		_legs.append(hip)
 		_knees.append(knee)
-	# Hips, then a moss tunic with a short split skirt that leaves the legs free.
-	Art.soft(_body, Vector3(0.36, 0.2, 0.26), Vector3(0, 0.66, 0), CLOTH)
-	Art.soft(_body, Vector3(0.42, 0.42, 0.3), Vector3(0, 0.87, 0), TUNIC)
-	Art.cylinder(_body, 0.25, 0.19, 0.2, Vector3(0, 0.6, 0), TUNIC, 8).scale = Vector3(1, 1, 0.78)
-	Art.cylinder(_body, 0.256, 0.25, 0.03, Vector3(0, 0.505, 0), TRIM, 8).scale = Vector3(1, 1, 0.78)
-	# Wide belt with a brass buckle and pouches, and a strap across the chest.
-	Art.cylinder(_body, 0.232, 0.232, 0.085, Vector3(0, 0.7, 0), LEATHER_DARK).scale = Vector3(1, 1, 0.74)
-	Art.soft(_body, Vector3(0.1, 0.085, 0.04), Vector3(0, 0.7, -0.175), BRASS)
-	Art.soft(_body, Vector3(0.05, 0.04, 0.045), Vector3(0, 0.7, -0.18), LEATHER_DARK)
-	for side in [-1.0, 1.0]:
-		Art.soft(_body, Vector3(0.12, 0.13, 0.08), Vector3(side * 0.155, 0.65, -0.15), LEATHER)
-		Art.soft(_body, Vector3(0.125, 0.06, 0.085), Vector3(side * 0.155, 0.69, -0.153), LEATHER_DARK)
-	Art.soft(_body, Vector3(0.06, 0.44, 0.05), Vector3(0.01, 0.85, -0.15), LEATHER, Vector3(6, 0, -38))
-	# Big deep hood: nothing inside but shadow and two bright eyes.
-	Art.sphere(_body, 0.08, Vector3(0, 1.08, 0), CLOAK_DARK, Vector3.ONE, 6)
-	_head = Node3D.new()
-	_head.position = Vector3(0, 1.08, 0)
-	_body.add_child(_head)
-	var hood := Node3D.new()  # Undoes the pivot's offset, so parts keep body coordinates.
-	hood.position = -_head.position
-	_head.add_child(hood)
-	Art.sphere(hood, 0.245, Vector3(0, 1.31, 0.04), CLOAK, Vector3(1.05, 1.05, 1.08), 8)
-	Art.sphere(hood, 0.185, Vector3(0, 1.275, -0.065), SHADOW, Vector3(1.0, 1.02, 0.95), 10)
-	for side in [-1.0, 1.0]:
-		var eye := Art.sphere(hood, 0.03, Vector3(side * 0.07, 1.28, -0.226), EYES, Vector3(0.85, 1.25, 0.6), 6)
-		eye.material_override = Art.glow(EYES, 0.6)
-	# Thick folded rim around the opening, coming to a peak over the brow.
-	var rim: Array[Vector3] = []
-	for k in 17:
-		var a := TAU * k / 16.0
-		var up := cos(a)
-		rim.append(Vector3(sin(a) * 0.19, 1.275 + up * 0.195 + maxf(up - 0.8, 0.0) * 0.12, -0.135 - maxf(up, 0.0) * 0.035))
-	for k in 16:
-		Art.capsule(hood, rim[k], rim[k + 1], 0.034, CLOAK)
-	# The hood's tip flops over backward.
-	Art.place_between(Art.cylinder(hood, 0.17, 0.075, 1.0, Vector3.ZERO, CLOAK, 8), Vector3(0, 1.43, 0.08), Vector3(0.01, 1.6, 0.22))
-	Art.sphere(hood, 0.075, Vector3(0.01, 1.6, 0.22), CLOAK, Vector3.ONE, 6)
-	Art.place_between(Art.cylinder(hood, 0.074, 0.0, 1.0, Vector3.ZERO, CLOAK, 8), Vector3(0.01, 1.6, 0.22), Vector3(0.03, 1.56, 0.42))
-	# Cowl: soft folds wrapped around the neck and over the shoulders, pinned in front.
-	Art.soft(_body, Vector3(0.5, 0.17, 0.36), Vector3(0, 1.04, 0.02), CLOAK)
-	Art.soft(_body, Vector3(0.4, 0.13, 0.34), Vector3(0, 1.1, -0.01), CLOAK_DARK)
-	Art.soft(_body, Vector3(0.3, 0.2, 0.12), Vector3(0, 0.99, -0.13), CLOAK, Vector3(-12, 0, 0))
-	Art.sphere(_body, 0.03, Vector3(0.09, 1.05, -0.185), BRASS, Vector3(1, 1, 0.6), 6)
-	# Arms: pauldron, sleeve -> elbow joint -> bracer and hand.
-	for side in [-1.0, 1.0]:
-		Art.sphere(_body, 0.11, Vector3(side * 0.24, 1.0, 0), CLOAK, Vector3(1.2, 0.75, 1.1), 6)
-		var shoulder := Node3D.new()
-		shoulder.position = Vector3(side * 0.25, 0.98, 0)
-		_body.add_child(shoulder)
-		Art.capsule(shoulder, Vector3.ZERO, Vector3(side * 0.02, -0.19, 0), 0.062, TUNIC)
-		var elbow := Node3D.new()
-		elbow.position = Vector3(side * 0.02, -0.2, 0)
-		shoulder.add_child(elbow)
-		Art.capsule(elbow, Vector3.ZERO, Vector3(side * 0.01, -0.16, 0), 0.064, LEATHER)
-		# Flared bracer with a strap, and a leather glove.
-		Art.cylinder(elbow, 0.066, 0.083, 0.13, Vector3(side * 0.01, -0.11, 0), LEATHER)
-		Art.cylinder(elbow, 0.079, 0.081, 0.025, Vector3(side * 0.01, -0.1, 0), LEATHER_DARK)
-		Art.sphere(elbow, 0.062, Vector3(side * 0.01, -0.23, -0.01), LEATHER_DARK, Vector3(0.9, 1.1, 1.0), 6)
+		_ankles.append(_pivot(knee, Vector3(0, -SHIN, 0)))
+		var shoulder := _pivot(_body, Vector3(side * SHOULDER.x, SHOULDER.y, SHOULDER.z))
+		var elbow := _pivot(shoulder, Vector3(0, -UPPER_ARM, 0))
 		_arms.append(shoulder)
 		_elbows.append(elbow)
-	# Short cloak from the shoulders to the hips, flaring to a darker hem.
-	_cloak = Node3D.new()
-	_cloak.position = Vector3(0, 1.04, 0.1)
-	_body.add_child(_cloak)
-	var drape := Art.cylinder(_cloak, 0.36, 0.24, 0.5, Vector3(0, -0.25, 0.03), CLOAK, 7)
-	drape.scale = Vector3(1, 1, 0.6)
-	var hem := Art.cylinder(_cloak, 0.37, 0.35, 0.08, Vector3(0, -0.52, 0.03), CLOAK_DARK, 7)
-	hem.scale = Vector3(1, 1, 0.61)
-	# Sword at the left hip, hilt forward.
-	var sword := Node3D.new()
-	sword.position = Vector3(-0.25, 0.68, 0.0)
-	sword.rotation_degrees = Vector3(-28, 0, -6)
-	sword.scale = Vector3.ONE * 0.8
-	_body.add_child(sword)
-	Art.soft(sword, Vector3(0.11, 0.72, 0.05), Vector3(0, -0.4, 0), LEATHER_DARK)
-	Art.soft(sword, Vector3(0.1, 0.06, 0.06), Vector3(0, -0.74, 0), METAL)
-	_sheathed_hilt = Node3D.new()
-	sword.add_child(_sheathed_hilt)
-	Art.soft(_sheathed_hilt, Vector3(0.26, 0.05, 0.06), Vector3(0, 0.0, 0), BRASS)
-	Art.soft(_sheathed_hilt, Vector3(0.035, 0.16, 0.035), Vector3(0, 0.1, 0), LEATHER)
-	Art.soft(_sheathed_hilt, Vector3(0.05, 0.045, 0.05), Vector3(0, 0.2, 0), BRASS)
-	# The same sword drawn, in the right hand. The blade runs along -Y (continuing
-	# the forearm); the wrist rotation angles it.
-	_sword = Node3D.new()
-	_sword.position = Vector3(0.01, -0.23, -0.01)
-	_sword.scale = Vector3.ONE * 0.8
-	_elbows[1].add_child(_sword)
-	Art.soft(_sword, Vector3(0.035, 0.16, 0.035), Vector3(0, 0.0, 0), LEATHER)
-	Art.soft(_sword, Vector3(0.05, 0.045, 0.05), Vector3(0, 0.1, 0), BRASS)
-	Art.soft(_sword, Vector3(0.28, 0.05, 0.06), Vector3(0, -0.09, 0), BRASS)
-	# Broad blade with a darker fuller and a pointed end; same length as before.
-	Art.box(_sword, Vector3(0.1, 0.58, 0.024), Vector3(0, -0.39, 0), BLADE)
-	Art.box(_sword, Vector3(0.026, 0.48, 0.03), Vector3(0, -0.36, 0), METAL)
-	Art.cylinder(_sword, 0.0, 0.0707, 0.17, Vector3(0, -0.765, 0), BLADE, 2, Vector3(0, 0, 0)).scale = Vector3(0.72, 1, 0.17)
-	_sword.visible = false
+		_wrists.append(_pivot(elbow, Vector3(0, -FOREARM, 0)))
+	_head = _pivot(_body, NECK)
+	_dress()
+	_build_weapon()
 	# Swing trail: a fading ribbon in world space behind the blade.
 	_trail_mesh = ImmediateMesh.new()
 	_trail = MeshInstance3D.new()
@@ -326,9 +253,107 @@ func _build_model() -> void:
 	add_child(_trail)
 
 
+static func _pivot(parent: Node3D, at: Vector3) -> Node3D:
+	var joint := Node3D.new()
+	joint.position = at
+	parent.add_child(joint)
+	return joint
+
+
+## Put on whatever the outfit is, over the same joints.
+func _dress() -> void:
+	var held := []
+	var joints: Array[Node3D] = [_body, _head, _legs[0], _legs[1], _knees[0], _knees[1], _ankles[0], _ankles[1], _arms[0], _arms[1], _elbows[0], _elbows[1], _wrists[0], _wrists[1]]
+	# The model is fitted to the joints at rest.
+	for joint in joints:
+		held.append(joint.transform)
+		joint.basis = Basis.IDENTITY
+	if _look:
+		_look.free()
+	_look = HunterModel.new()
+	_look.outfit = outfit
+	_body.add_child(_look)
+	_look.setup(self, _body, joints)
+	for i in joints.size():
+		joints[i].transform = held[i]
+
+
+## The hand turns with what it holds, as far as a wrist can, and the weapon stays in the fist.
+func _hold_weapon() -> void:
+	var turn := Quaternion.IDENTITY
+	if _sword.visible and _sword.get_child_count() > 0:
+		turn = (_sword.basis.orthonormalized() * Basis(Vector3.RIGHT, -PI * 0.5)).get_rotation_quaternion()
+		turn = Quaternion.IDENTITY.slerp(turn, minf(1.0, MOST_WRIST / maxf(turn.get_angle(), 0.01)))
+	_wrists[1].quaternion = turn
+	_sword.position = _wrists[1].position + turn * FIST
+
+
+## Move the body up or down so that its lowest point is as far off the ground as the pose meant.
+func _settle() -> void:
+	var share := 1.0 - _stance * (1.0 - _attack_w)  # The guard plants the feet by itself.
+	_body.position.y += (_lowest(DRAWN_FOR) - _lowest(FRAME)) * share
+
+
+func _lowest(frame: Dictionary) -> float:
+	var low := INF
+	for point: Array in frame.trunk:
+		low = minf(low, (_body.basis * Vector3(0, point[0], 0)).y - point[1])
+	for i in 2:
+		var knee: Vector3 = Vector3(0, frame.hip, 0) + _legs[i].basis * Vector3(0, -frame.thigh, 0)
+		var ankle: Vector3 = knee + _legs[i].basis * _knees[i].basis * Vector3(0, -frame.shin, 0)
+		low = minf(low, minf((_body.basis * knee).y - 0.07, (_body.basis * ankle).y - frame.sole))
+	return low
+
+
+func _build_weapon() -> void:
+	# Sword at the left hip, hilt forward.
+	var sword := Node3D.new()
+	sword.position = Vector3(-0.20, 0.82, 0.0)
+	sword.rotation_degrees = Vector3(-49, 0, -6)  # Laid well back, or its end drags on the ground.
+	sword.scale = Vector3.ONE * 0.8
+	_body.add_child(sword)
+	Art.soft(sword, Vector3(0.11, BLADE_LENGTH - 0.03, 0.05), Vector3(0, -0.04 - (BLADE_LENGTH - 0.03) * 0.5, 0), LEATHER_DARK)
+	Art.soft(sword, Vector3(0.1, 0.06, 0.06), Vector3(0, -BLADE_LENGTH + 0.01, 0), METAL)
+	_sheathed_hilt = Node3D.new()
+	sword.add_child(_sheathed_hilt)
+	Art.soft(_sheathed_hilt, Vector3(0.26, 0.05, 0.06), Vector3(0, 0.0, 0), BRASS)
+	Art.soft(_sheathed_hilt, Vector3(0.035, 0.16, 0.035), Vector3(0, 0.1, 0), LEATHER)
+	Art.soft(_sheathed_hilt, Vector3(0.05, 0.045, 0.05), Vector3(0, 0.2, 0), BRASS)
+	# The same sword drawn, in the right hand. The blade runs along -Y (continuing
+	# the forearm); the wrist rotation angles it.
+	_sword = Node3D.new()
+	_sword.scale = Vector3.ONE * 0.8
+	_elbows[1].add_child(_sword)
+	make_blade(_sword, weapon)
+	_sword.visible = false
+
+
+## The drawn sword, also used where it lies on the ground or shows in the inventory.
+static func make_blade(parent: Node3D, id := "sword") -> void:
+	var whirl := id == "whirl_sword"
+	Art.soft(parent, Vector3(0.035, 0.16, 0.035), Vector3(0, 0.0, 0), WHIRL_GRIP if whirl else LEATHER)
+	Art.soft(parent, Vector3(0.05, 0.045, 0.05), Vector3(0, 0.1, 0), BRASS)
+	if whirl:
+		# A guard swept into two curls, like something turning, round a red stone.
+		for side in [-1.0, 1.0]:
+			Art.capsule(parent, Vector3(0, -0.09, 0), Vector3(side * 0.13, -0.10 - side * 0.03, 0), 0.026, BRASS)
+			Art.capsule(parent, Vector3(side * 0.13, -0.10 - side * 0.03, 0), Vector3(side * 0.17, -0.10 - side * 0.11, 0), 0.020, BRASS)
+		Art.sphere(parent, 0.034, Vector3(0, -0.09, 0), WHIRL_GRIP, Vector3(1, 1, 1.2), 6)
+	else:
+		Art.soft(parent, Vector3(0.28, 0.05, 0.06), Vector3(0, -0.09, 0), BRASS)
+	# Broad blade with a darker fuller and a pointed end.
+	var flat := BLADE_LENGTH - POINT_LENGTH
+	Art.box(parent, Vector3(0.1, flat, 0.024), Vector3(0, BLADE_TOP - flat * 0.5, 0), BLADE)
+	Art.box(parent, Vector3(0.026, flat - 0.1, 0.03), Vector3(0, BLADE_TOP - 0.02 - (flat - 0.1) * 0.5, 0), BRASS if whirl else METAL)
+	Art.cylinder(parent, 0.0, 0.0707, POINT_LENGTH, Vector3(0, BLADE_TOP - flat - POINT_LENGTH * 0.5, 0), BLADE, 2, Vector3(0, 0, 0)).scale = Vector3(0.72, 1, 0.17)
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
-		if event.physical_keycode == KEY_SPACE:
+		if event.physical_keycode == KEY_F6:
+			outfit = "wizard" if outfit == "ranger" else "ranger"
+			_dress()
+		elif event.physical_keycode == KEY_SPACE:
 			request_jump()
 		elif event.physical_keycode == KEY_SHIFT:
 			request_roll()
@@ -336,9 +361,14 @@ func _unhandled_input(event: InputEvent) -> void:
 		# A click while the mouse is free only recaptures it (handled by main).
 		if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 			request_attack()
+	elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_RIGHT:
+		if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+			request_skill()
 	elif event is InputEventJoypadButton and event.pressed:
 		if event.button_index == JOY_BUTTON_X:
 			request_attack()
+		elif event.button_index == JOY_BUTTON_Y:
+			request_skill()
 		elif event.button_index == JOY_BUTTON_A:
 			request_jump()
 		elif event.button_index == JOY_BUTTON_B:
@@ -358,6 +388,12 @@ func request_attack() -> void:
 	_attack_buffer = 0.25
 
 
+## The skill of the weapon in hand, if it has one.
+func request_skill() -> void:
+	if skill != "":
+		_skill_buffer = 0.25
+
+
 ## Pay for an action. Like any good duel, the last sliver of stamina still buys one.
 func _spend(cost: float) -> bool:
 	if stamina <= 1.0:
@@ -374,6 +410,18 @@ func is_dead() -> bool:
 
 func is_attacking() -> bool:
 	return _attack != ""
+
+
+## The skill can cut in wherever the next swing of a combo could, and the combo goes on after it.
+func _start_skill() -> void:
+	_skill_buffer = 0.0
+	if skill_wait > 0.0:
+		return
+	var due: String = Moves.MOVES[_attack].next if is_attacking() else (_combo_next if _combo_window > 0.0 else "")
+	_after_skill = due if due != "" else Moves.MOVES[skill].next
+	_start_attack(skill)
+	if _attack == skill:
+		skill_wait = skill_time
 
 
 func _start_attack(name: String) -> void:
@@ -397,6 +445,7 @@ func _strike_enemies() -> void:
 	if not attack_active:
 		return
 	var move: Dictionary = Moves.MOVES[_attack]
+	var reach: float = move.get("reach", SWORD_REACH)
 	for enemy: Node3D in get_tree().get_nodes_in_group("enemies"):
 		if enemy in _struck or not enemy.is_alive():
 			continue
@@ -404,21 +453,30 @@ func _strike_enemies() -> void:
 		var to: Vector3 = enemy.nearest(global_position) - global_position
 		var height := to.y
 		to.y = 0.0
-		if to.length() - enemy.kind.girth > SWORD_REACH or height > (2.1 if enemy.kind.flies else 1.3) or height < -1.3:
+		if to.length() - enemy.kind.girth > reach or height > (2.1 if enemy.kind.flies else 1.3) or height < -1.3:
 			continue
 		# Swings cover the front; the spinning finisher hits all around.
 		if to.length() > 0.4 and to.normalized().dot(_attack_dir) < move.get("arc", 0.15):
 			continue
+		if move.has("reach") and not _clear_to(enemy):
+			continue
 		_struck.append(enemy)
 		_hit_stop = 0.05
 		var damage: int = move.get("damage", 1)
-		var broke: bool = enemy.take_hit(global_position, damage, move.get("force", 4.0),
-			Stagger.damage(weapon_weight, move.active[0] * move.dur, move.get("stagger", 1.0)))
+		var stagger: float = move.get("poise", Stagger.damage(weapon_weight, move.active[0] * move.dur, move.get("stagger", 1.0)))
+		var broke: bool = enemy.take_hit(global_position, damage, move.get("force", 4.0), stagger)
 		get_tree().call_group("damage_numbers", "pop", enemy.hit_spot(global_position), damage, broke)
 
 
+## Nothing solid in between, for cuts that go further than the blade.
+func _clear_to(enemy: Node3D) -> bool:
+	var chest := global_position + Vector3(0, 0.9, 0)
+	return get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(chest, enemy.hit_spot(chest), 1)).is_empty()
+
+
 ## Called by enemies. Returns false if the blow missed (rolling, or hit a moment ago).
-func take_hit(from: Vector3, damage: int, force := 5.5, stagger := 1000.0) -> bool:
+## mercy: seconds of safety if poise holds; negative for the usual.
+func take_hit(from: Vector3, damage: int, force := 5.5, stagger := 1000.0, mercy := -1.0) -> bool:
 	if _dead or invulnerable or _mercy > 0.0:
 		return false
 	var away := global_position - from
@@ -427,7 +485,7 @@ func take_hit(from: Vector3, damage: int, force := 5.5, stagger := 1000.0) -> bo
 	health = maxi(health - damage, 1 if cannot_die else 0)
 	poise -= stagger
 	_since_hit = 0.0
-	_mercy = MERCY_TIME
+	_mercy = mercy if mercy >= 0.0 else MERCY_TIME
 	_flash = 0.12
 	Art.tint(_body, Color(1.0, 0.25, 0.2, 0.6))
 	_winded = maxf(_winded, 0.3)
@@ -476,10 +534,12 @@ func return_to(at: Vector3, cost: int) -> void:
 func revive(at: Vector3) -> void:
 	global_position = at
 	velocity = Vector3.ZERO
-	health = MAX_HEALTH
+	_break_off()
+	health = max_health
 	stamina = MAX_STAMINA
 	poise = max_poise
 	_flinch = 0.0
+	skill_wait = 0.0
 	_dead = false
 	_attack_w = 0.0
 	_stagger = 0.0
@@ -498,27 +558,54 @@ func _update_attack(delta: float) -> void:
 		var move: Dictionary = Moves.MOVES[_attack]
 		var k: float = _attack_t / move.dur
 		attack_active = k >= move.active[0] and k <= move.active[1]
-		if _attack_buffer > 0.0 and k >= move.cancel and move.next != "":
-			_start_attack(move.next)
+		if _skill_buffer > 0.0 and k >= move.cancel and _attack != skill:
+			_start_skill()
+			return
+		var next: String = _after_skill if _attack == skill else move.next
+		if _attack_buffer > 0.0 and k >= move.cancel and next != "":
+			_start_attack(next)
+			return
 		if k >= 1.0 and _attack_t > 0.0:
-			_combo_next = move.next
+			_combo_next = next
 			_combo_window = 0.3
 			_attack = ""
 			attack_active = false
 		return
 	_combo_window -= delta
 	# An attack can cut off the end of a roll, springing up out of the kneel.
-	if _attack_buffer > 0.0 and is_rolling() and 1.0 - _roll_left / roll_time >= roll_cancel:
+	if (_attack_buffer > 0.0 or (_skill_buffer > 0.0 and skill_wait <= 0.0)) and is_rolling() and 1.0 - _roll_left / roll_time >= roll_cancel:
 		_end_roll()
+	if _skill_buffer > 0.0 and is_on_floor() and not is_rolling():
+		_start_skill()
+		if is_attacking():
+			return
 	if _attack_buffer > 0.0 and is_on_floor() and not is_rolling():
 		var speed := Vector2(velocity.x, velocity.z).length()
 		var off := rad_to_deg(Vector3(velocity.x, 0.0, velocity.z).angle_to(_aim))
-		if speed > run_speed * running_attack_speed and off <= running_attack_angle + ANGLE_SLACK:
+		if _run_up >= running_attack_run_up and speed > run_speed * running_attack_speed and off <= running_attack_angle + ANGLE_SLACK:
 			_start_attack("run")
 		elif _combo_window > 0.0 and _combo_next != "":
 			_start_attack(_combo_next)
 		else:
 			_start_attack("slash1")
+
+
+## Whether a roll may cut off the attack under way.
+func _may_roll() -> bool:
+	return not is_attacking() or _attack_t / Moves.MOVES[_attack].dur > minf(Moves.MOVES[_attack].cancel, 0.9)
+
+
+## How the attack under way moves the hunter over the ground. dir: where the player steers.
+func _attack_velocity(_dir: Vector3, _delta: float) -> Vector3:
+	if _hit_stop > 0.0:
+		return Vector3.ZERO
+	var move: Dictionary = Moves.MOVES[_attack]
+	return _attack_dir * Moves.lunge_speed(move, _attack_t / move.dur)
+
+
+## An attack was cut short by a roll, or by coming back to life.
+func _break_off() -> void:
+	pass
 
 
 func is_rolling() -> bool:
@@ -579,6 +666,8 @@ func _physics_process(delta: float) -> void:
 	_roll_buffer -= delta
 	_coyote = 0.12 if is_on_floor() else _coyote - delta
 
+	_skill_buffer -= delta
+	skill_wait = maxf(skill_wait - delta, 0.0)
 	_mercy -= delta
 	_stagger -= delta
 	_since_hit += delta
@@ -586,7 +675,7 @@ func _physics_process(delta: float) -> void:
 		poise = minf(poise + POISE_REGEN * delta, max_poise)
 	_winded -= delta
 	if _winded <= 0.0 and not is_attacking() and not is_rolling():
-		stamina = minf(stamina + STAMINA_REGEN * delta, MAX_STAMINA)
+		stamina = minf(stamina + stamina_regen * delta, MAX_STAMINA)
 	if _stagger > 0.0 or _dead:
 		dir = Vector3.ZERO
 		_attack_buffer = 0.0
@@ -598,9 +687,9 @@ func _physics_process(delta: float) -> void:
 
 	# Start a roll: in the stick direction, or straight ahead if none.
 	# Swings are a commitment: a roll can only cut off the tail end of one.
-	var can_roll: bool = not is_attacking() or _attack_t / Moves.MOVES[_attack].dur > minf(Moves.MOVES[_attack].cancel, 0.9)
-	if _roll_buffer > 0.0 and not is_rolling() and is_on_floor() and can_roll and _spend(ROLL_COST):
+	if _roll_buffer > 0.0 and not is_rolling() and is_on_floor() and _may_roll() and _spend(ROLL_COST):
 		_roll_buffer = 0.0
+		_break_off()
 		_attack = ""
 		attack_active = false
 		_roll_left = roll_time
@@ -624,10 +713,7 @@ func _physics_process(delta: float) -> void:
 		velocity.z = skid.z
 	elif is_attacking():
 		# Attacks drive their own forward lunge.
-		var move: Dictionary = Moves.MOVES[_attack]
-		var lunge := _attack_dir * Moves.lunge_speed(move, _attack_t / move.dur)
-		if _hit_stop > 0.0:
-			lunge = Vector3.ZERO
+		var lunge := _attack_velocity(dir, delta)
 		velocity.x = lunge.x
 		velocity.z = lunge.z
 	else:
@@ -654,6 +740,11 @@ func _physics_process(delta: float) -> void:
 	# The model eases up onto ledges instead of popping.
 	_step_offset -= Stepper.step_up(self, Vector3(velocity.x, 0.0, velocity.z) * delta, max_step)
 	move_and_slide()
+	var pace := Vector2(velocity.x, velocity.z).length()
+	if is_attacking() or is_rolling() or _stagger > 0.0 or pace <= run_speed * running_attack_speed:
+		_run_up = 0.0
+	else:
+		_run_up += pace * delta
 
 	if is_attacking():
 		rotation.y = lerp_angle(rotation.y, atan2(-_attack_dir.x, -_attack_dir.z), 1.0 - exp(-attack_turn_speed * delta))
@@ -678,6 +769,9 @@ func _process(delta: float) -> void:
 	if _flinch > 0.0:
 		_flinch = maxf(_flinch - delta * 5.0, 0.0)
 		_body.transform *= Transform3D(Basis(Vector3.RIGHT, 0.2 * _flinch))
+	_settle()
+	_hold_weapon()
+	_look.follow(delta, global_position.y if is_on_floor() else -INF)
 	_update_trail()
 
 
@@ -700,7 +794,6 @@ func _animate_knockback(delta: float) -> void:
 		_ankles[i].rotation.x = 0.0
 		_blend_arm(i, Vector3(1.2 * thrown + 0.4 * crouch, 0, side * (1.1 * thrown + 0.7 * crouch)), 0.35, e)
 	_sword.rotation = _sword.rotation.lerp(Vector3(-0.4, 0, 0), e)
-	_cloak.rotation.x = lerpf(_cloak.rotation.x, 0.15 - _lean, e)
 
 
 ## Buckle at the knees, then topple onto the back.
@@ -719,7 +812,6 @@ func _animate_death(delta: float) -> void:
 		_ankles[i].rotation.x = 0.0
 		_blend_arm(i, Vector3(0.3, 0, side * 1.2 * topple), 0.3, e)
 	_sword.rotation = _sword.rotation.lerp(Vector3(-0.35 * topple, 0, 0), e)  # Slips from the guard.
-	_cloak.rotation.x = lerpf(_cloak.rotation.x, -0.05, e)
 
 
 ## Roll progress (0..1) for drawing, smoothed between physics ticks.
@@ -768,7 +860,6 @@ func _animate_locomotion(delta: float) -> void:
 		_legs[1].rotation.x = p.legr
 		_knees[0].rotation.x = p.kneel
 		_knees[1].rotation.x = p.kneer
-		_cloak.rotation.x = p.cloak
 		_lean = 0.0
 		return
 
@@ -786,7 +877,6 @@ func _animate_locomotion(delta: float) -> void:
 			_elbows[i].rotation.x = lerpf(_elbows[i].rotation.x, 0.6, ease_fast)
 		_lean = lerpf(_lean, -0.2 * amount, ease_fast)
 		_body.transform = Transform3D(Basis(Vector3.RIGHT, _lean), Vector3(0, _step_offset, 0))
-		_cloak.rotation.x = -(0.25 + 0.4 * (1.0 - rising)) - _lean
 		return
 
 	# The leg cycle advances with distance covered, so planted feet keep pace with the ground.
@@ -825,10 +915,6 @@ func _animate_locomotion(delta: float) -> void:
 	var sway := sin(_t * 2.0 - 0.6) * 0.05
 	_blend_arm(0, Vector3(0.75 + sway, 0.25, -0.25), 1.25 + sway, _stance)
 	_blend_arm(1, Vector3(0.1 - sway, 0.0, 0.42), 1.0 - sway, _stance)
-	# The short cloak bounces with each step and lifts with speed.
-	# Angles are measured in the world, so the body's forward lean doesn't swing the cloak up.
-	_cloak.rotation.x = -(0.06 + amount * 0.4 + absf(s) * 0.1 * amount + sin(_t * 1.7) * 0.04) - _lean
-	_cloak.rotation.z = sin(_t * 1.1) * 0.03
 
 
 ## Bend the legs so both feet stay planted in the guard, however the body moves above them.
@@ -873,6 +959,10 @@ func _animate_sword(delta: float) -> void:
 		for key in Moves.RUN_HOLD:
 			hold[key] = lerpf(Moves.READY[key], Moves.RUN_HOLD[key], amount)
 		hold.sx += sin(_stride) * 0.2 * amount
+		# Between the two the point passes underneath: lift the hand and tip the blade out, clear of the ground.
+		var passing := sin(PI * amount)
+		hold.el += 1.2 * passing
+		hold.wz += 0.8 * passing
 		_apply_arm(hold, _drawn_w)
 
 	if is_attacking():
@@ -885,8 +975,11 @@ func _animate_sword(delta: float) -> void:
 		_attack_w = lerpf(_attack_w, 0.0, 1.0 - exp(-14.0 * delta))
 	if _attack_w < 0.01 or _attack_pose.is_empty() or is_rolling():
 		return
-	var w := _attack_w
-	var p := _attack_pose
+	_apply_pose(_attack_pose, _attack_w)
+
+
+## Blend the whole body toward a pose; without `legs` they keep walking.
+func _apply_pose(p: Dictionary, w: float, legs := true) -> void:
 	_apply_arm(p, w)
 	# Body: twist uses angle blending so the finisher's full spin doesn't unwind.
 	var rot := _body.rotation
@@ -896,11 +989,11 @@ func _animate_sword(delta: float) -> void:
 	_arms[0].rotation.x = lerpf(_arms[0].rotation.x, p.lx, w)
 	_arms[0].rotation.z = lerpf(_arms[0].rotation.z, p.lz, w)
 	_elbows[0].rotation.x = lerpf(_elbows[0].rotation.x, p.lel, w)
-	_legs[0].rotation.x = lerpf(_legs[0].rotation.x, p.legl, w)
-	_legs[1].rotation.x = lerpf(_legs[1].rotation.x, p.legr, w)
-	_knees[0].rotation.x = lerpf(_knees[0].rotation.x, p.kneel, w)
-	_knees[1].rotation.x = lerpf(_knees[1].rotation.x, p.kneer, w)
-	_cloak.rotation.x = lerpf(_cloak.rotation.x, p.cloak - _body.rotation.x, w)
+	if legs:
+		_legs[0].rotation.x = lerpf(_legs[0].rotation.x, p.legl, w)
+		_legs[1].rotation.x = lerpf(_legs[1].rotation.x, p.legr, w)
+		_knees[0].rotation.x = lerpf(_knees[0].rotation.x, p.kneel, w)
+		_knees[1].rotation.x = lerpf(_knees[1].rotation.x, p.kneer, w)
 
 
 ## Blend the sword arm (right shoulder, elbow, wrist) toward a pose.
@@ -924,7 +1017,15 @@ func _update_trail() -> void:
 		live = k >= move.active[0] - 0.1 and k <= move.active[1] + 0.05
 	if live:
 		var g := _sword.global_transform
-		_trail_points.append([g * Vector3(0, -0.2, 0), g * Vector3(0, -0.84, 0)])
+		var tip := g * Vector3(0, BLADE_TOP - BLADE_LENGTH + 0.01, 0)
+		if Moves.MOVES[_attack].has("reach"):
+			# The wind off the blade, out to as far as it cuts.
+			var mid := get_global_transform_interpolated().origin
+			var out := Vector3(tip.x - mid.x, 0.0, tip.z - mid.z).normalized()
+			var wide: float = Moves.MOVES[_attack].reach
+			_trail_points.append([mid + out * 1.0 + Vector3(0, tip.y - mid.y, 0), mid + out * wide + Vector3(0, tip.y - mid.y, 0)])
+		else:
+			_trail_points.append([g * Vector3(0, -0.2, 0), tip])
 		if _trail_points.size() > TRAIL_LENGTH:
 			_trail_points.pop_front()
 	elif not _trail_points.is_empty():

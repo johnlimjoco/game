@@ -51,7 +51,7 @@ func _ready() -> void:
 	_add_outline_pass(_cam)
 	_add_grade_pass()
 	for k in 4:
-		var hunter: CharacterBody3D = HunterScript.new()
+		var hunter: CharacterBody3D = Items.Sword.new()
 		add_child(hunter)
 		hunter.set_physics_process(false)
 		hunter.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF

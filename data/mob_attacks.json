@@ -325,20 +325,27 @@
       },
       "swipes": {
         "label": "Standing swipes",
+        "press": 1.6,
         "frames": 206,
-        "range": [1.4, 4.2],
+        "range": [1.4, 4.6],
         "track_until": 128,
-        "turn": 75,
+        "turn": 200,
+        "chase": [
+          {"from": 64, "to": 84, "turn": 260},
+          {"from": 84, "to": 98, "turn": 20},
+          {"from": 98, "to": 120, "turn": 260},
+          {"from": 120, "to": 136, "turn": 20}
+        ],
         "armor": [40, 132],
         "lunge": [
-          {"from": 50, "to": 64, "meters": 1.3},
-          {"from": 86, "to": 100, "meters": 1.3},
-          {"from": 122, "to": 138, "meters": 1.7}
+          {"from": 44, "to": 64, "meters": 2.6},
+          {"from": 76, "to": 100, "meters": 3.2},
+          {"from": 112, "to": 138, "meters": 3.6}
         ],
         "hits": [
-          {"from": 55, "to": 62, "damage": 24, "reach": 2.75, "arc": 65, "knockback": 6},
-          {"from": 91, "to": 98, "damage": 24, "reach": 2.75, "arc": 65, "knockback": 6},
-          {"from": 128, "to": 136, "damage": 34, "reach": 2.9, "arc": 70, "knockback": 9}
+          {"from": 55, "to": 62, "damage": 24, "reach": 2.75, "arc": 65, "knockback": 6, "stagger": 0.55, "mercy": 0.3, "sweep": "left"},
+          {"from": 91, "to": 98, "damage": 24, "reach": 2.75, "arc": 65, "knockback": 6, "stagger": 0.55, "mercy": 0.3, "sweep": "right"},
+          {"from": 128, "to": 136, "damage": 34, "reach": 2.9, "arc": 70, "knockback": 9, "stagger": 0.75, "sweep": "left"}
         ],
         "keys": [
           {"frame": 0, "name": "ready", "ease": "smooth", "pose": {}},
@@ -363,7 +370,7 @@
           {"from": 62, "to": 78, "meters": 6}
         ],
         "hits": [
-          {"from": 70, "to": 77, "damage": 44, "reach": 3.7, "arc": 120, "knockback": 10, "sweep": 1}
+          {"from": 70, "to": 77, "damage": 44, "reach": 3.7, "arc": 120, "knockback": 10, "sweep": "both"}
         ],
         "keys": [
           {"frame": 0, "name": "ready", "ease": "smooth", "pose": {}},
@@ -378,19 +385,21 @@
       },
       "charge": {
         "label": "Charge",
-        "frames": 226,
+        "frames": 257,
         "range": [6, 15],
         "track_until": 62,
         "cooldown": 7,
         "lead": 0.15,
-        "steer": 32,
+        "steer": 50,
+        "shake_off": 5,
+        "past": 2.5,
         "stride": 1.9,
-        "armor": [30, 150],
+        "armor": [30, 181],
         "lunge": [
-          {"from": 66, "to": 150, "meters": 15}
+          {"from": 66, "to": 181, "meters": 24}
         ],
         "hits": [
-          {"from": 70, "to": 150, "damage": 42, "reach": 2.15, "arc": 55, "knockback": 12}
+          {"from": 70, "to": 181, "damage": 42, "reach": 2.15, "arc": 55, "knockback": 12}
         ],
         "keys": [
           {"frame": 0, "name": "ready", "ease": "smooth", "pose": {}},
@@ -398,10 +407,10 @@
           {"frame": 44, "name": "paw the ground", "ease": "smooth", "pose": {"sx": -34, "el": 30, "lean": -8, "squash": 0.88, "gape": 0.6}},
           {"frame": 62, "name": "coil", "ease": "smooth", "pose": {"sx": -16, "lx": -16, "el": 20, "lel": 20, "lean": -10, "squash": 0.82, "gape": 0.5, "legl": 14, "legr": 14}},
           {"frame": 74, "name": "gallop", "ease": "in", "pose": {"run": 1, "lean": -3, "squash": 1.02, "gape": 1.4}},
-          {"frame": 146, "name": "gallop", "ease": "linear", "pose": {"run": 1, "lean": -3, "squash": 1.02, "gape": 1.5}},
-          {"frame": 160, "name": "skid", "ease": "out", "pose": {"sx": 38, "lx": 38, "lean": 6, "squash": 0.86, "gape": 1, "legl": 26, "legr": 26}},
-          {"frame": 192, "name": "panting", "ease": "smooth", "pose": {"sx": 6, "lx": 6, "squash": 0.92, "gape": 1.2, "lean": -5}},
-          {"frame": 226, "name": "ready", "ease": "smooth", "pose": {}}
+          {"frame": 177, "name": "gallop", "ease": "linear", "pose": {"run": 1, "lean": -3, "squash": 1.02, "gape": 1.5}},
+          {"frame": 191, "name": "skid", "ease": "out", "pose": {"sx": 38, "lx": 38, "lean": 6, "squash": 0.86, "gape": 1, "legl": 26, "legr": 26}},
+          {"frame": 223, "name": "panting", "ease": "smooth", "pose": {"sx": 6, "lx": 6, "squash": 0.92, "gape": 1.2, "lean": -5}},
+          {"frame": 257, "name": "ready", "ease": "smooth", "pose": {}}
         ]
       }
     }
@@ -490,43 +499,46 @@
     "attacks": {
       "dive": {
         "label": "First charge",
-        "frames": 96,
-        "range": [0, 14],
+        "frames": 154,
+        "range": [0, 16],
         "track_until": 36,
-        "lead": 0.12,
         "lunge": [
-          {"from": 38, "to": 74, "meters": 10.5}
+          {"from": 38, "to": 94, "meters": 28}
         ],
         "hits": [
-          {"from": 40, "to": 72, "damage": 14, "reach": 0.8, "arc": 180, "knockback": 5}
+          {"from": 39, "to": 94, "damage": 14, "reach": 0.65, "arc": 180, "knockback": 5}
         ],
         "keys": [
           {"frame": 0, "name": "ready", "ease": "smooth", "pose": {}},
           {"frame": 16, "name": "pull up", "ease": "smooth", "pose": {"sx": 55, "lx": 55, "el": -10, "lel": -10, "lean": 40, "gape": 1.6}},
           {"frame": 35, "name": "screech", "ease": "smooth", "pose": {"sx": 64, "lx": 64, "el": -14, "lel": -14, "lean": 46, "gape": 2, "run": 0.35}},
-          {"frame": 42, "name": "dart", "ease": "in", "pose": {"sx": 24, "sy": -52, "lx": 24, "ly": 52, "el": 42, "lel": 42, "lean": -26, "gape": 1.8, "run": 0.12}},
-          {"frame": 72, "name": "dart", "ease": "linear", "pose": {"sx": 24, "sy": -52, "lx": 24, "ly": 52, "el": 42, "lel": 42, "lean": -20, "gape": 1.8, "run": 0.12}},
-          {"frame": 96, "name": "ready", "ease": "out", "pose": {}}
+          {"frame": 41, "name": "charge", "ease": "in", "pose": {"sx": 24, "sy": -52, "lx": 24, "ly": 52, "el": 42, "lel": 42, "lean": -26, "gape": 1.8, "run": 0.12}},
+          {"frame": 94, "name": "charge", "ease": "linear", "pose": {"sx": 24, "sy": -52, "lx": 24, "ly": 52, "el": 42, "lel": 42, "lean": -20, "gape": 1.8, "run": 0.12}},
+          {"frame": 103, "name": "winded", "ease": "out", "pose": {"sx": 30, "lx": 30, "el": 6, "lel": 6, "lean": 34, "gape": 1.7, "run": 0.7}},
+          {"frame": 146, "name": "winded", "ease": "linear", "pose": {"sx": 22, "lx": 22, "el": 10, "lel": 10, "lean": 30, "gape": 1.4, "run": 0.8}},
+          {"frame": 154, "name": "ready", "ease": "smooth", "pose": {}}
         ]
       },
       "swoop": {
-        "label": "Swoop",
-        "frames": 66,
-        "range": [0, 6],
-        "track_until": 20,
-        "lead": 0.08,
+        "label": "Charge",
+        "frames": 148,
+        "range": [0, 16],
+        "track_until": 30,
         "lunge": [
-          {"from": 22, "to": 46, "meters": 6.2}
+          {"from": 32, "to": 88, "meters": 28}
         ],
         "hits": [
-          {"from": 24, "to": 45, "damage": 9, "reach": 0.75, "arc": 180, "knockback": 4}
+          {"from": 33, "to": 88, "damage": 9, "reach": 0.65, "arc": 180, "knockback": 4}
         ],
         "keys": [
           {"frame": 0, "name": "ready", "ease": "smooth", "pose": {}},
-          {"frame": 19, "name": "pull up", "ease": "smooth", "pose": {"sx": 56, "lx": 56, "el": -12, "lel": -12, "lean": 38, "gape": 1.7, "run": 0.4}},
-          {"frame": 26, "name": "dart", "ease": "in", "pose": {"sx": 22, "sy": -45, "lx": 22, "ly": 45, "el": 38, "lel": 38, "lean": -22, "gape": 1.8, "run": 0.15}},
-          {"frame": 45, "name": "dart", "ease": "linear", "pose": {"sx": 22, "sy": -45, "lx": 22, "ly": 45, "el": 38, "lel": 38, "lean": -16, "gape": 1.8, "run": 0.15}},
-          {"frame": 66, "name": "ready", "ease": "out", "pose": {}}
+          {"frame": 13, "name": "pull up", "ease": "smooth", "pose": {"sx": 55, "lx": 55, "el": -10, "lel": -10, "lean": 40, "gape": 1.6}},
+          {"frame": 29, "name": "screech", "ease": "smooth", "pose": {"sx": 64, "lx": 64, "el": -14, "lel": -14, "lean": 46, "gape": 2, "run": 0.35}},
+          {"frame": 35, "name": "charge", "ease": "in", "pose": {"sx": 24, "sy": -52, "lx": 24, "ly": 52, "el": 42, "lel": 42, "lean": -26, "gape": 1.8, "run": 0.12}},
+          {"frame": 88, "name": "charge", "ease": "linear", "pose": {"sx": 24, "sy": -52, "lx": 24, "ly": 52, "el": 42, "lel": 42, "lean": -20, "gape": 1.8, "run": 0.12}},
+          {"frame": 97, "name": "winded", "ease": "out", "pose": {"sx": 30, "lx": 30, "el": 6, "lel": 6, "lean": 34, "gape": 1.7, "run": 0.7}},
+          {"frame": 140, "name": "winded", "ease": "linear", "pose": {"sx": 22, "lx": 22, "el": 10, "lel": 10, "lean": 30, "gape": 1.4, "run": 0.8}},
+          {"frame": 148, "name": "ready", "ease": "smooth", "pose": {}}
         ]
       }
     }

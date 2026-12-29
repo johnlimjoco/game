@@ -1,21 +1,16 @@
 extends Node3D
-## A band of monsters: goblins by default, or whatever `members` lists. They share alarms and
-## take turns attacking, so the hunter never faces everyone at once. A fresh band arrives a while after it's beaten.
+## A band of monsters: goblins by default, or whatever `members` lists. They share alarms, but
+## each attacks whenever it's ready: only its own wind-ups and the pause after each attack hold it
+## back. A fresh band arrives a while after it's beaten.
 
 const Mob = preload("res://scripts/enemies/mob.gd")
 const Bat = preload("res://scripts/enemies/bat.gd")
 const Species = preload("res://scripts/enemies/species.gd")
 
-const MAX_ATTACKERS := 2
-## Least time between two goblins starting to swing, so attacks can be read one by one.
-const START_GAP := 0.7
 const SPOTS := [Vector3(0, 0, 0), Vector3(1.6, 0, 1.5), Vector3(-0.6, 0, -2.2), Vector3(2.6, 0, -0.6), Vector3(1.1, 0, -3.2), Vector3(-2.0, 0, -1.2)]
 
 ## Practice mode, set by the Attack Lab: monsters that have this attack use nothing else.
 static var only_attack := ""
-
-## Beyond this distance the hunter counts as running away, and ranged goblins may cut in.
-const KITE_RANGE := 4.0
 
 var target: CharacterBody3D
 ## Places the band can gather; the first is where it starts.
@@ -40,9 +35,7 @@ var leash := 0.0
 ## Optional check for places nobody can come back from: lost.call(position) -> bool.
 var lost := Callable()
 
-var _attackers: Array[CharacterBody3D] = []
 var _respawn := 0.0
-var _gap := 0.0
 
 
 func _ready() -> void:
@@ -53,6 +46,7 @@ func _ready() -> void:
 ## Create everyone in `members`, replacing whoever was there.
 func muster() -> void:
 	for g in mobs:
+		remove_child(g)  # At once, so nobody replaced gets in a last blow.
 		g.queue_free()
 	mobs.clear()
 	var kinds := Species.all()
@@ -82,7 +76,6 @@ func _spot(i: int, camp: Vector3) -> Vector3:
 
 ## Bring the whole band back, healthy, to a camp.
 func gather(camp: Vector3) -> void:
-	_attackers.clear()
 	_respawn = respawn_delay
 	for i in mobs.size():
 		mobs[i].revive(_spot(i, camp))
@@ -90,7 +83,6 @@ func gather(camp: Vector3) -> void:
 
 ## Whoever is still alive goes back to camp, rested. The fallen stay down.
 func go_home() -> void:
-	_attackers.clear()
 	for i in mobs.size():
 		if mobs[i].is_alive():
 			mobs[i].revive(_spot(i, camps[0]))
@@ -119,46 +111,7 @@ func alert_all() -> void:
 		g.alert()
 
 
-## Ask for a turn to attack. Returns true while the monster holds one.
-func claim(g: CharacterBody3D) -> bool:
-	if peaceful:
-		return false
-	if g in _attackers:
-		return true
-	if g.ranged and g.global_position.distance_to(target.global_position) > KITE_RANGE:
-		# Only goblins actually swinging count against it, not ones still giving chase;
-		# otherwise running away would tie up every turn with goblins that can't catch up.
-		var swinging := _attackers.filter(func(a): return a.state == Mob.State.ATTACK)
-		if swinging.size() >= MAX_ATTACKERS:
-			return false
-		_attackers.append(g)
-		return true
-	if _attackers.size() >= MAX_ATTACKERS:
-		return false
-	# Nearest waiting goblin goes first, so turns pass around instead of sticking.
-	var mine := g.global_position.distance_squared_to(target.global_position)
-	for other in mobs:
-		if other != g and other.ready_to_attack() and not other in _attackers \
-				and other.global_position.distance_squared_to(target.global_position) < mine:
-			return false
-	_attackers.append(g)
-	return true
-
-
-## Called by a goblin about to swing; spaces the swings out.
-func may_start() -> bool:
-	if _gap > 0.0:
-		return false
-	_gap = START_GAP
-	return true
-
-
-func release(g: CharacterBody3D) -> void:
-	_attackers.erase(g)
-
-
 func _physics_process(delta: float) -> void:
-	_gap -= delta
 	var alive := 0
 	for g in mobs:
 		if g.is_alive():

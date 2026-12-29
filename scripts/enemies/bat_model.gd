@@ -8,6 +8,9 @@ const WING := Color(0.40, 0.25, 0.30)
 const INNER := Color(0.66, 0.40, 0.42)
 const GLARE := Color(1.0, 0.80, 0.32)
 
+## Everything below is sculpted at full size, then shrunk to this.
+const SIZE := 0.7
+
 static var _membranes := {}
 
 var _flap := 0.0
@@ -16,7 +19,9 @@ var _flapping := 1.0
 
 func build(which: Dictionary) -> void:
 	super(which)
-	body = _joint(self, Vector3.ZERO)
+	var shrink := _joint(self, Vector3.ZERO)
+	shrink.scale = Vector3.ONE * SIZE
+	body = _joint(shrink, Vector3.ZERO)
 	Art.sphere(body, 0.17, Vector3(0, 0, 0.04), FUR, Vector3(1, 1.05, 1.05), 8)
 	for k in 8:  # Scruffy fur.
 		var a := TAU * k / 8.0

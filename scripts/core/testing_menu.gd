@@ -52,6 +52,8 @@ func _ready() -> void:
 	_attacks = OptionButton.new()
 	_attacks.add_theme_font_size_override("font_size", 11)
 	_attacks.focus_mode = FOCUS_NONE
+	_attacks.fit_to_longest_item = false  # Or a long name pushes everything out of the panel.
+	_attacks.clip_text = true
 	_attacks.item_selected.connect(func(i: int) -> void: MobBand.only_attack = "" if i == 0 else _attacks.get_item_metadata(i))
 	box.add_child(_attacks)
 	for id: String in CHEATS:
@@ -152,7 +154,7 @@ func fight() -> void:
 
 
 func _input(event: InputEvent) -> void:
-	if event is InputEventKey and event.pressed and not event.echo:
+	if event is InputEventKey and event.pressed and not event.echo and not ground.inventory.visible:
 		if event.keycode == KEY_TAB:
 			get_viewport().set_input_as_handled()
 			if visible:

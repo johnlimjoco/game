@@ -13,16 +13,25 @@ extends RefCounted
 ##   cooldown           optional: seconds before the same monster may use it again
 ##   lead               optional: seconds ahead of a moving hunter to aim
 ##   steer              optional: degrees per second a charge can bend once under way
+##   shake_off          optional: a roll within this many meters makes a charge stop bending
+##   past               optional: a charge pulls up once it is this many meters past the hunter
 ##   turn               optional: while tracking, turn at most this many degrees per second
+##   chase              optional: spells (from/to frames) with their own turn, to swing round after
+##                      the hunter between the blows of a combo, then commit to each one
 ##   stride             optional: leg swing per meter while running (radians, default 4.6)
 ##   rock               optional [from, to] frames a rock is held, for throws
 ##   armor              optional [from, to] extra frames in which hits don't interrupt it
 ##   lunge              forward moves: from/to frames and meters covered
+##   press              optional: lunges stop short this many meters from the hunter's middle, so
+##                      they close in on someone far off without overrunning someone near
 ##   hop                optional jump: from/to frames and height
 ##   hits               live windows: from/to frames, damage, reach (m), arc (degrees to
 ##                      each side of straight ahead), knockback (m/s), stagger (optional
-##                      multiplier on stagger damage, default 1). shake: jolts the view and kicks up
-##                      dust; sweep: draws a streak along the swing; thrown: launches a rock, and reach is the size of its impact
+##                      multiplier on stagger damage, default 1). mercy: optional seconds the
+##                      hunter is safe after it lands without staggering them, if shorter than
+##                      usual, so the next blow of a combo can land too. shake: jolts the view and kicks up
+##                      dust; sweep: draws claw marks at the edge of the
+##                      reach, towards the "left" or "right", or "both" paws closing in; thrown: launches a rock, and reach is the size of its impact
 ##   keys               named key poses: frame, ease into it (smooth, in, out, linear), pose
 ##
 ## Pose angles (degrees; anything left out uses GUARD):
@@ -103,6 +112,15 @@ static func sample(move: Dictionary, frame: float, rest := GUARD) -> Dictionary:
 	var stride: float = sin(travel(move, frame).x * move.get("stride", 4.6)) * 58.0 * out.run
 	out.legl += stride
 	out.legr -= stride
+	out.step = strike(move, frame)
+	return out
+
+
+## 0 to 1: how far into a blow it is, rising just before each one lands and easing off after.
+static func strike(move: Dictionary, frame: float) -> float:
+	var out := 0.0
+	for hit: Dictionary in move.hits:
+		out = maxf(out, smoothstep(hit.from - 9.0, hit.from, frame) * smoothstep(hit.to + 14.0, hit.to, frame))
 	return out
 
 

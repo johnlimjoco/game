@@ -9,6 +9,7 @@ extends Node3D
 
 const Art = preload("res://scripts/core/art.gd")
 const Solids = preload("res://scripts/level/solids.gd")
+const Grass = preload("res://scripts/level/grass.gd")
 
 const CELL := 4.0
 const ORIGIN := Vector2(-640.0, -800.0)
@@ -64,6 +65,7 @@ var camps: Array = []
 var solid := true
 var in_steps := false
 var solids: Solids
+var grass: Grass
 
 var _low := FastNoiseLite.new()
 var _mid := FastNoiseLite.new()
@@ -1426,32 +1428,7 @@ func _build_plants() -> void:
 			var size := t.basis.x.length()
 			solids.cylinder(t.translated_local(Vector3(0, 1.4, 0)), 0.34 * size, 3.4 * size, Solids.WORLD)
 
-	# Tall grass in drifts across the open field.
-	var tuft := Faces.new()
-	for k in 5:
-		var a := TAU * k / 5.0
-		var out := Vector3(cos(a), 0, sin(a))
-		var side := Vector3(-out.z, 0, out.x) * 0.07
-		var tip := out * 0.42 + Vector3(0, 0.75 + 0.12 * (k % 2), 0)
-		var c := GOLD.lerp(GREEN, 0.15 * (k % 3)).srgb_to_linear()
-		for flip in [1.0, -1.0]:
-			tuft.add(out * 0.08 - side, out * 0.08 + side, tip, (Vector3.UP * 0.3 + out) * flip, c)
-	var grass_mesh := tuft.commit(self, _vertex_mat)
-	grass_mesh.visible = false
-	var grass: Array = []
-	while grass.size() < 85000:
-		var p := Vector2(_rng.randf_range(-300, 300), _rng.randf_range(170, 640))
-		if forest_at(p.x, p.y) > 0.4 or (trail_distance(p.x, p.y) < 2.5 and trail_worn(p.x, p.y) > 0.5) or gorge_at(p.x, p.y) > 0.0:
-			continue
-		# Half of it hugs the trail, where players will see it up close.
-		if grass.size() % 2 == 0:
-			var near := field_trail[_rng.randi() % field_trail.size()]
-			p = Vector2(near.x + _rng.randfn(0.0, 26.0), near.z + _rng.randfn(0.0, 10.0))
-			if (trail_distance(p.x, p.y) < 2.5 and trail_worn(p.x, p.y) > 0.5) or forest_at(p.x, p.y) > 0.6 or gorge_at(p.x, p.y) > 0.0:
-				p = Vector2(_rng.randf_range(-300, 300), _rng.randf_range(260, 640))
-		var size := _rng.randf_range(0.8, 1.7)
-		grass.append(Transform3D(Basis(Vector3.UP, _rng.randf() * TAU).scaled(Vector3(size, size, size)), Vector3(p.x, height_at(p.x, p.y) - 0.03, p.y)))
-	_scatter(grass_mesh.mesh, grass, 48.0, 210.0, false, _leaf_mat)
+	_lay_grass()
 
 	var boulder := _model(func(n: Node3D) -> void: Art.sphere(n, 1.0, Vector3.ZERO, ROCK, Vector3(1.15, 0.75, 0.95), 4))
 	var rocks: Array = []
@@ -1471,6 +1448,29 @@ func _build_plants() -> void:
 		var points: PackedVector3Array = Transform3D(Basis.from_scale(Vector3(1.15, 0.75, 0.95)), Vector3.ZERO) * (lump.get_mesh_arrays()[Mesh.ARRAY_VERTEX] as PackedVector3Array)
 		for t: Transform3D in rocks:
 			solids.hull(t, points, Solids.WORLD)
+
+
+## How tall the grass grows, 0 to 1: the open field, but not on trails, crags or in the woods.
+func _grass_at(x: float, z: float) -> float:
+	if z < 170.0 or absf(x) > 420.0 or gorge_at(x, z) > 0.0:
+		return 0.0
+	var tall := (1.0 - smoothstep(0.2, 0.5, forest_at(x, z))) * smoothstep(420.0, 380.0, absf(x))
+	if tall <= 0.0:
+		return 0.0
+	tall *= 1.0 - trail_worn(x, z) * (1.0 - smoothstep(2.5, 6.0, trail_distance(x, z)))
+	var across := Vector2(height_at(x - CELL, z) - height_at(x + CELL, z), height_at(x, z - CELL) - height_at(x, z + CELL)) / (2.0 * CELL)
+	tall *= smoothstep(0.75, 0.5, across.length())
+	for camp: Array in camps:
+		tall *= smoothstep(5.0, 10.0, Vector2(camp[0].x - x, camp[0].z - z).length())
+	return tall
+
+
+func _lay_grass() -> void:
+	grass = Grass.new()
+	grass.level = self
+	add_child(grass)
+	grass.lay(_h, COLS, ROWS, CELL, ORIGIN, _grass_at, func(x: float, z: float) -> Color:
+		return _ground_color(Vector3(x, height_at(x, z), z), Vector3.UP, 1.0).linear_to_srgb())
 
 
 # --- Landmarks ---------------------------------------------------------------
