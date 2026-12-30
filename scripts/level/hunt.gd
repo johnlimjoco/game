@@ -1,12 +1,13 @@
 extends "res://scripts/core/main.gd"
 ## The game: one hunt across the highlands, from the bluff through the forest and up the
 ## mountain, with goblin bands along the way.
-## Number keys 1-9 travel between places while we're developing.
+## Number keys 1-9 travel between places while we're developing; 0 goes to the bear's part of the forest.
 ## Test runs: `-- --walk west|east|hidden|crack` runs that route by itself and reports snags;
 ## `-- --camps` fights every goblin band and tries falling and dying;
 ## `-- --tour <folder>` runs a little way from each travel spot and saves a picture.
 
 const Level = preload("res://scripts/level/highland_level.gd")
+const Haunt = preload("res://scripts/enemies/haunt.gd")
 const PlaceLight = preload("res://scripts/level/place_light.gd")
 const CampTest = preload("res://scripts/level/camp_test.gd")
 const RouteWalker = preload("res://scripts/level/route_walker.gd")
@@ -25,6 +26,7 @@ const HUNTER_TREAD := 0.26
 var _level: Level
 var _light: PlaceLight
 var _bands: Array[Node3D] = []
+var _bear: Node3D  # The bear's band of one.
 var _ready_to_play := false
 ## Where the hunter comes back to after being slain: the last of `_rests` they reached.
 var _rests: Array[Vector3] = []
@@ -52,7 +54,7 @@ func _ready() -> void:
 		await get_tree().process_frame
 		step[1].call()
 	print("level built in %.1f s" % ((Time.get_ticks_msec() - began) / 1000.0))
-	_rests = [_level.field_trail[3], _level.field_trail[-1], _level.climb[0], _level.cave_mouth + (_level.east_trail[-8] - _level.cave_mouth), _level.plateau]
+	_rests = [_before_bridge(), _level.field_trail[-1], _level.climb[0], _level.cave_mouth + (_level.east_trail[-8] - _level.cave_mouth), _level.plateau]
 	super()
 	_level.grass.sun = _sun
 	_light = PlaceLight.new()
@@ -82,7 +84,9 @@ func _ready() -> void:
 		_tour(args[tour + 1])
 	var go := args.find("--at")
 	if go >= 0:
-		if args[go + 1] == "bats":  # Test hook: a few steps from a colony.
+		if args[go + 1] == "bear":
+			_visit_bear()
+		elif args[go + 1] == "bats":  # Test hook: a few steps from a colony.
 			var roost: Vector3 = _level.roosts()[12]
 			_hunter.global_position = Vector3(roost.x, _level.height_at(roost.x, roost.z + 9.0) + 0.5, roost.z + 9.0)
 			_behind_cam.yaw = 0.0
@@ -118,14 +122,26 @@ func _start_spot() -> Vector3:
 	return _rests[_rest] + Vector3(0, 0.4, 0)
 
 
+## On the trail, a few steps short of the stone bridge into the forest.
+func _before_bridge() -> Vector3:
+	const SHORT := 9.0
+	var rim: Vector3 = _level._over_gorge(_level.field_trail)[0]
+	var spot := _level.field_trail[0]
+	for p in _level.field_trail:
+		if p.distance_to(rim) < SHORT:
+			break
+		spot = p
+	return spot
+
+
 func _start_facing() -> float:
-	var ahead := _level.plateau - _level.field_trail[3]  # The arena, high on the mountain.
+	var over: PackedVector3Array = _level._over_gorge(_level.field_trail)
+	var ahead := over[over.size() - 1] - _rests[0]  # Across the bridge, into the forest.
 	return atan2(-ahead.x, -ahead.z)
 
 
 func _set_up_camera() -> void:
 	_behind_cam.environment = _make_environment(40.0, 2600.0, 0.22)
-	_behind_cam.pitch_deg = -2.0  # Looking out at the mountain.
 	_behind_cam.far = 4000.0
 	_behind_cam.collides = true
 
@@ -147,6 +163,7 @@ func _add_goblins() -> void:
 		add_child(band)
 		_bands.append(band)
 	_band = _bands[0]
+	_add_bear()
 	for at in _level.roosts():
 		var colony := MobBand.new()
 		colony.name = "Bats"
@@ -164,8 +181,25 @@ func _add_goblins() -> void:
 		_bands.append(colony)
 
 
+## One bear, alone deep in the dark, far from any trail. It lets the hunter pass, watching, unless they come close.
+func _add_bear() -> void:
+	var den: Vector3 = _level.den
+	var lair := MobBand.new()
+	lair.name = "Bear"
+	lair.members = ["bear"]
+	lair.target = _hunter
+	lair.camps = [den] as Array[Vector3]
+	lair.returns = false
+	lair.wake_range = 130.0
+	lair.lost = _level.is_lost
+	add_child(lair)
+	_bands.append(lair)
+	_bear = lair
+	lair.mobs[0].haunt = Haunt.new(_level)
+
+
 func _hint() -> String:
-	return "WASD run   Space jump   Shift roll   " + _fighting_hint() + "   Mouse look   1-9 travel   F2 attack lab   F3 stats   Esc free mouse"
+	return "WASD run   Space jump   Shift roll   " + _fighting_hint() + "   Mouse look   1-9 travel   0 bear   F2 attack lab   F3 stats   Esc free mouse"
 
 
 func _physics_process(delta: float) -> void:
@@ -173,6 +207,9 @@ func _physics_process(delta: float) -> void:
 	for band in _bands:
 		band.set_awake(band.distance_to(at) < band.wake_range)
 	_tread_grass(at)
+	if _bear and _bear.visible and not _bear.mobs.is_empty():
+		var bear: CharacterBody3D = _bear.mobs[0]
+		bear._model.gloom = _level.darkness_at(bear.global_position.x, bear.global_position.z)
 	for i in range(_rest + 1, _rests.size()):
 		if _rests[i].distance_to(at) < 14.0:
 			_rest = i
@@ -225,6 +262,17 @@ func _on_hunter_defeated() -> void:
 	_hud.hide_death()
 
 
+## Onto the west trail, where the first light in the dark shows off to one side.
+func _visit_bear() -> void:
+	# On the west trail, looking off it at the first pool of light.
+	var lit: Vector3 = _level.pools[0][0]
+	var near := _level.west_trail[0]
+	for p in _level.west_trail:
+		if p.distance_to(lit) < near.distance_to(lit):
+			near = p
+	_stand_at(near, lit - near)
+
+
 ## Places to jump to: keys 1 to 9.
 func _travel(k: int) -> void:
 	var l := _level
@@ -234,9 +282,13 @@ func _travel(k: int) -> void:
 	var line: PackedVector3Array = spots[k - 1][0]
 	var i := int(spots[k - 1][1] * (line.size() - 1))
 	var ahead := line[mini(i + 4, line.size() - 1)] - line[i]
+	_stand_at(line[i], ahead)
+
+
+func _stand_at(spot: Vector3, ahead: Vector3) -> void:
 	_footing.clear()
 	_hunter.velocity = Vector3.ZERO
-	_hunter.global_position = line[i] + Vector3(0, 0.5, 0)
+	_hunter.global_position = spot + Vector3(0, 0.5, 0)
 	_hunter.rotation.y = atan2(-ahead.x, -ahead.z)
 	_hunter.reset_physics_interpolation()
 	_behind_cam.yaw = _hunter.rotation.y
@@ -297,6 +349,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		if event.keycode >= KEY_1 and event.keycode <= KEY_9:
 			if not _hunter.is_dead():
 				_travel(event.keycode - KEY_0)
+			return
+		if event.keycode == KEY_0:
+			if _bear and not _hunter.is_dead():
+				_visit_bear()
 			return
 		if event.keycode == KEY_C:
 			return  # The overhead view only shows treetops here.

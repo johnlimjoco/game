@@ -4,6 +4,7 @@ extends RefCounted
 
 const Bare = preload("res://scripts/hunter/unarmed.gd")
 const Sword = preload("res://scripts/hunter/placeholder_hunter.gd")
+const Greatsword = preload("res://scripts/hunter/greatsword.gd")
 const Staff = preload("res://scripts/hunter/mage.gd")
 
 const SLOTS := {"helmet": "Helmet", "main_hand": "Main hand", "off_hand": "Off-hand", "body": "Body", "legs": "Legs"}
@@ -11,6 +12,7 @@ const SLOTS := {"helmet": "Helmet", "main_hand": "Main hand", "off_hand": "Off-h
 ## Every weapon of a type attacks the same way (its "fights" script plays the hunter while it's
 ## held). What sets one apart is its skill and, later, its stats.
 const TYPES := {
+	"Greatsword": {"fights": Greatsword, "hint": "Click attack", "text": "Slow, heavy swings in both hands that hit hard and reach far. Once one starts there is no taking it back."},
 	"Sword": {"fights": Sword, "hint": "Click attack", "text": "Swings chain into a combo. Attacking at a run leaps in."},
 	"Staff": {"fights": Staff, "hint": "Hold click fireball", "text": "Hold to charge a fireball through three levels. Any hit breaks a spell."},
 }
@@ -23,6 +25,7 @@ const SKILLS := {
 
 ## size: cells it takes up in the bag. skill: one of SKILLS, or "" for a plain weapon.
 const ITEMS := {
+	"greatsword": {"name": "Greatsword", "slot": "main_hand", "type": "Greatsword", "size": Vector2i(1, 4), "skill": ""},
 	"sword": {"name": "Broad sword", "slot": "main_hand", "type": "Sword", "size": Vector2i(1, 3), "skill": ""},
 	"whirl_sword": {"name": "Whirlwind sword", "slot": "main_hand", "type": "Sword", "size": Vector2i(1, 3), "skill": "whirl"},
 	"staff": {"name": "Ember staff", "slot": "main_hand", "type": "Staff", "size": Vector2i(1, 4), "skill": ""},
@@ -30,7 +33,7 @@ const ITEMS := {
 }
 
 ## Slot to item id, "" when empty. Kept when moving between scenes.
-static var worn := {"helmet": "", "main_hand": "sword", "off_hand": "", "body": "", "legs": ""}
+static var worn := {"helmet": "", "main_hand": "greatsword", "off_hand": "", "body": "", "legs": ""}
 
 const BAG := Vector2i(10, 4)
 ## What is carried: {id, at (its top left cell)}. Also kept between scenes.
@@ -80,6 +83,8 @@ static func make_hunter() -> CharacterBody3D:
 static func model(id: String) -> Node3D:
 	var root := Node3D.new()
 	match ITEMS[id].type:
+		"Greatsword":
+			Greatsword.make_greatsword(root)
 		"Sword":
 			Sword.make_blade(root, id)
 			root.scale = Vector3.ONE * 0.8

@@ -32,6 +32,7 @@ extends RefCounted
 ##                      usual, so the next blow of a combo can land too. shake: jolts the view and kicks up
 ##                      dust; sweep: draws claw marks at the edge of the
 ##                      reach, towards the "left" or "right", or "both" paws closing in; thrown: launches a rock, and reach is the size of its impact
+##   flow               optional: 1 = move through the "smooth" keys without stopping at each
 ##   keys               named key poses: frame, ease into it (smooth, in, out, linear), pose
 ##
 ## Pose angles (degrees; anything left out uses GUARD):
@@ -94,13 +95,14 @@ static func attack(monster_id: String, attack_id: String) -> Dictionary:
 ## Full pose (degrees) at a frame, eased between the key poses around it.
 static func sample(move: Dictionary, frame: float, rest := GUARD) -> Dictionary:
 	var keys: Array = move.keys
-	var a: Dictionary = keys[0]
-	var b: Dictionary = keys[keys.size() - 1]
+	var at := keys.size() - 1
 	for i in range(1, keys.size()):
 		if frame <= keys[i].frame:
-			a = keys[i - 1]
-			b = keys[i]
+			at = i
 			break
+	var a: Dictionary = keys[at - 1]
+	var b: Dictionary = keys[at]
+	var flows: bool = move.has("flow") and b.get("ease", "smooth") == "smooth"
 	var u := clampf((frame - a.frame) / maxf(b.frame - a.frame, 0.001), 0.0, 1.0)
 	match b.get("ease", "smooth"):
 		"in": u = u * u
@@ -108,12 +110,34 @@ static func sample(move: Dictionary, frame: float, rest := GUARD) -> Dictionary:
 		"smooth": u = smoothstep(0.0, 1.0, u)
 	var out := {}
 	for k in GUARD:
-		out[k] = lerpf(_value(move, a, k, rest), _value(move, b, k, rest), u)
+		var from := _value(move, a, k, rest)
+		var to := _value(move, b, k, rest)
+		out[k] = _through(move, at, k, rest, from, to, clampf((frame - a.frame) / maxf(b.frame - a.frame, 0.001), 0.0, 1.0)) if flows else lerpf(from, to, u)
 	var stride: float = sin(travel(move, frame).x * move.get("stride", 4.6)) * 58.0 * out.run
 	out.legl += stride
 	out.legr -= stride
 	out.step = strike(move, frame)
 	return out
+
+
+## Between two keys on a curve that keeps its speed through them wherever the pose is still going
+## the same way, and only comes to rest where it turns back.
+static func _through(move: Dictionary, at: int, k: String, rest: Dictionary, from: float, to: float, u: float) -> float:
+	var span: float = move.keys[at].frame - move.keys[at - 1].frame
+	var u2 := u * u
+	var u3 := u2 * u
+	return (2.0 * u3 - 3.0 * u2 + 1.0) * from + (u3 - 2.0 * u2 + u) * span * _slope(move, at - 1, k, rest) \
+		+ (3.0 * u2 - 2.0 * u3) * to + (u3 - u2) * span * _slope(move, at, k, rest)
+
+
+static func _slope(move: Dictionary, at: int, k: String, rest: Dictionary) -> float:
+	var keys: Array = move.keys
+	if at == 0 or at == keys.size() - 1 or keys[at].get("ease", "smooth") != "smooth" or keys[at + 1].get("ease", "smooth") != "smooth":
+		return 0.0
+	var here := _value(move, keys[at], k, rest)
+	var before: float = (here - _value(move, keys[at - 1], k, rest)) / (keys[at].frame - keys[at - 1].frame)
+	var after: float = (_value(move, keys[at + 1], k, rest) - here) / (keys[at + 1].frame - keys[at].frame)
+	return 2.0 * before * after / (before + after) if before * after > 0.0 else 0.0
 
 
 ## 0 to 1: how far into a blow it is, rising just before each one lands and easing off after.

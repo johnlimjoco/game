@@ -1,66 +1,66 @@
 extends RefCounted
-## Helpers for building code-generated art with toon materials.
+## Helpers for building code-generated art with painted materials.
 
 ## Multiplies the segment count of every round shape: higher is smoother and less blocky.
 const SMOOTHNESS := 2
 
 static var _cache := {}
-static var _grain: NoiseTexture2D
+static var _brush: NoiseTexture2D
 
 
-## A small posterized noise texture, mapped in world space with sharp pixels,
-## so big flat surfaces get pixel-art speckle instead of looking smooth.
-static func grain() -> NoiseTexture2D:
-	if _grain == null:
+## Soft noise that the shaders stretch into brush strokes.
+static func brush() -> NoiseTexture2D:
+	if _brush == null:
 		var n := FastNoiseLite.new()
-		n.noise_type = FastNoiseLite.TYPE_VALUE
-		n.frequency = 0.18
-		var g := Gradient.new()
-		g.interpolation_mode = Gradient.GRADIENT_INTERPOLATE_CONSTANT
-		g.offsets = PackedFloat32Array([0.0, 0.38, 0.68])
-		g.colors = PackedColorArray([Color(0.80, 0.80, 0.84), Color(0.92, 0.92, 0.93), Color(1, 1, 1)])
-		_grain = NoiseTexture2D.new()
-		_grain.width = 64
-		_grain.height = 64
-		_grain.seamless = true
-		_grain.noise = n
-		_grain.color_ramp = g
-	return _grain
+		n.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+		n.frequency = 0.03
+		n.fractal_octaves = 4
+		_brush = NoiseTexture2D.new()
+		_brush.width = 256
+		_brush.height = 256
+		_brush.seamless = true
+		_brush.generate_mipmaps = true
+		_brush.noise = n
+	return _brush
 
 
-static func _toon(color: Color) -> StandardMaterial3D:
-	var m := StandardMaterial3D.new()
-	m.albedo_color = color
-	m.diffuse_mode = BaseMaterial3D.DIFFUSE_TOON
-	m.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
-	m.roughness = 1.0
-	m.albedo_texture = grain()
-	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS
-	m.uv1_triplanar = true
-	m.uv1_world_triplanar = true
-	m.uv1_scale = Vector3(0.16, 0.16, 0.16)
+static func _painted(color: Color, shader := "scenery") -> ShaderMaterial:
+	var m := ShaderMaterial.new()
+	m.shader = load("res://shaders/%s.gdshader" % shader)
+	m.set_shader_parameter("tone", color)
+	m.set_shader_parameter("strokes", brush())
+	m.set_shader_parameter("strength", 0.98)
+	m.set_shader_parameter("sun_color", 1.0)
+	m.set_shader_parameter("glare", 0.32)
+	m.set_shader_parameter("gloom", 0.10)
 	return m
 
 
-## Shared toon material for a color.
-static func mat(color: Color) -> StandardMaterial3D:
+## Shared painted material for a color.
+static func mat(color: Color) -> ShaderMaterial:
 	var key := "m%s" % color
 	if not _cache.has(key):
-		_cache[key] = _toon(color)
+		_cache[key] = _painted(color)
 	return _cache[key]
 
 
 ## Double-sided version, for thin surfaces like wing membranes.
-static func mat_double(color: Color) -> StandardMaterial3D:
-	var m := _toon(color)
-	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+static func mat_double(color: Color) -> ShaderMaterial:
+	var m := _painted(color, "scenery_thin")
+	m.set_shader_parameter("still", false)
 	return m
 
 
 ## Material that takes its color from the mesh's vertex colors (terrain).
-static func mat_vertex_color() -> StandardMaterial3D:
-	var m := _toon(Color.WHITE)
-	m.vertex_color_use_as_albedo = true
+static func mat_vertex_color() -> ShaderMaterial:
+	return _painted(Color.WHITE)
+
+
+## For the land, whose vertex colors say what covers it. `colors`: gold, green, woods, rock, snow, dirt.
+static func mat_ground(colors: Dictionary) -> ShaderMaterial:
+	var m := _painted(Color.WHITE, "scenery_ground")
+	for key: String in colors:
+		m.set_shader_parameter(key, colors[key])
 	return m
 
 
@@ -79,6 +79,11 @@ static func glow(color: Color, energy: float) -> StandardMaterial3D:
 
 static func shade(color: Color, amount: float) -> Color:
 	return Color(color.r * amount, color.g * amount, color.b * amount, 1.0)
+
+
+## One of a few clearly different shades, for things like planks and stones that vary by chance.
+static func step_shade(color: Color, amount: float) -> Color:
+	return shade(color, snappedf(amount, 0.2))
 
 
 static func box(parent: Node, size: Vector3, pos: Vector3, color: Color, rot_deg := Vector3.ZERO) -> MeshInstance3D:
@@ -180,7 +185,7 @@ static func bake(node: Node3D) -> MeshInstance3D:
 			up = up.get_parent() as Node3D
 		var normal_basis := xf.basis.inverse().transposed()
 		# Vertex colors are read as linear, material colors as sRGB.
-		var color: Color = part.material_override.albedo_color.srgb_to_linear()
+		var color: Color = (part.material_override.get_shader_parameter("tone") if part.material_override is ShaderMaterial else part.material_override.albedo_color).srgb_to_linear()
 		var first := verts.size()
 		var arrays := part.mesh.surface_get_arrays(0)
 		for v in arrays[Mesh.ARRAY_VERTEX]:
@@ -204,6 +209,7 @@ static func bake(node: Node3D) -> MeshInstance3D:
 	mi.mesh = mesh
 	if not _cache.has("vertex_color"):
 		_cache["vertex_color"] = mat_vertex_color()
+		_cache["vertex_color"].set_shader_parameter("still", false)
 	mi.material_override = _cache["vertex_color"]
 	node.add_child(mi)
 	return mi

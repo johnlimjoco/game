@@ -9,7 +9,6 @@ const MobReadout = preload("res://scripts/core/mob_readout.gd")
 const HitZone = preload("res://scripts/combat/hit_zone.gd")
 const Library = preload("res://scripts/combat/attack_library.gd")
 const Mob = preload("res://scripts/enemies/mob.gd")
-const Art = preload("res://scripts/core/art.gd")
 
 const START := Vector3(0, 0.6, 10.0)
 const MOBS_AT := Vector3(0, 0, -3.0)
@@ -80,7 +79,7 @@ func _make_world() -> void:
 	shape.shape = WorldBoundaryShape3D.new()  # Goes on forever, so nobody can fall off.
 	floor_body.add_child(shape)
 	add_child(floor_body)
-	var ground := Art.box(self, Vector3(SIZE, 0.2, SIZE), Vector3(0, -0.1, 0), Color(0.50, 0.53, 0.47))
+	var ground := Art.box(self, Vector3(SIZE, 0.2, SIZE), Vector3(0, -0.1, 0), Color(0.41, 0.43, 0.36))
 	ground.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF  # It would shade itself far off.
 	var lines := ImmediateMesh.new()
 	lines.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -104,7 +103,6 @@ func _start_facing() -> float:
 
 func _set_up_camera() -> void:
 	super()
-	_behind_cam.pitch_deg = -10.0
 
 
 func _add_goblins() -> void:

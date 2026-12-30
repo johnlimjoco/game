@@ -1,18 +1,19 @@
 extends Camera3D
 ## Over-the-shoulder camera behind the hunter, like an action-game chase cam.
 ## The mouse is captured, so moving it (or the right stick) always orbits around the hunter,
-## who stays centered side to side and a third of the way up the screen.
+## who stays centered side to side and low on the screen. Framed like Monster Hunter: close behind,
+## the hunter filling well over a third of the screen, feet near the bottom and head near the middle.
 
 @export var target: Node3D
 ## The hunter swings where this camera faces (the fixed overhead one can't be aimed).
 @export var aims_attacks := true
-@export var distance := 6.0
+@export var distance := 4.0
 @export var pivot_height := 0.8  # Mid-body.
 ## How far up the screen the hunter sits: 0 is the bottom edge, 1 the top.
-@export var screen_height := 1.0 / 3.0
+@export var screen_height := 0.28
 @export var shoulder_offset := 0.0
-## Looking down at the hunter, so the ground around their feet stays in view.
-@export var pitch_deg := -18.0
+## Tilted gently down.
+@export var pitch_deg := -8.0
 ## Horizontal follow is tight, so the hunter stays put on screen and the ground
 ## moves under them; vertical follow is softer, smoothing steps and jumps.
 @export var follow_speed := 25.0

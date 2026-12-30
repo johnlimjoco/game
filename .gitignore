@@ -1,5 +1,7 @@
 .godot/
 *.import
+# Except how sounds are brought in: uncompressed.
+!assets/audio/**/*.import
 export/
 .DS_Store
 

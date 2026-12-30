@@ -36,7 +36,7 @@ func _finish(where: Texture2D, size: Vector2i, bases: Array) -> Texture2D:
 			var img := await _pass(size, base.merged({"what": what, "points": where}, true)); img.convert(Image.FORMAT_RGBA8); full.blit_rect_mask(img, img, Rect2i(Vector2i.ZERO, size), Vector2i.ZERO)
 		# Averaged with their coverage, so the empty space can borrow the nearest paint.
 		full.generate_mipmaps(); layers.append(ImageTexture.create_from_image(full))
-	var keep := _shader; _shader = load("res://fill.gdshader"); var done := await _pass(size, {"color": layers[0], "shade": layers[1]}); _shader = keep
+	var keep := _shader; _shader = load("res://fill.gdshader"); var done := await _pass(size, {"color": layers[0], "shade": layers[1], "who": bases[0].who}); _shader = keep
 	done.convert(Image.FORMAT_RGBA8); done.generate_mipmaps(); done.compress(Image.COMPRESS_BPTC, Image.COMPRESS_SOURCE_GENERIC); return ImageTexture.create_from_image(done)
 
 ## Which spot on the body each texel shows, with a margin round every patch.

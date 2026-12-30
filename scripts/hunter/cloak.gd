@@ -1,6 +1,6 @@
 extends MeshInstance3D
-## The hunter's cloak: simulated cloth that carries on from the sculpted shoulders in one piece,
-## open down the front. It swings, trails and settles, and rests on the body, arms and legs.
+## The hunter's cloak: heavy, simulated cloth that carries on from the sculpted shoulders in one piece,
+## open down the front. It trails a little and settles at once, and rests on the body, arms and legs.
 
 const Cut = preload("res://scripts/hunter/cloak_cut.gd")
 const COLS := Cut.COLS
@@ -10,12 +10,15 @@ const STEP := 1.0 / 120.0
 const GRAVITY := 13.0
 const DRAG := 1.6
 ## How strongly cloth is drawn back to where it hangs, so it never stays bunched up.
-const SETTLE := 20.0
+const SETTLE := 70.0
+## How strongly it keeps pace with the body. Higher is stiffer and heavier; at 0 it streams and ripples.
+const KEEP_PACE := 11.0
 
 var _rest := PackedVector3Array()
 var _pull := PackedFloat32Array()  # Share of the arm's motion, for the rows that are held.
 var _now := PackedVector3Array()
 var _was := PackedVector3Array()
+var _hung := PackedVector3Array()  # Where each point would have hung a step ago.
 var _links := PackedInt32Array()   # Pairs of points,
 var _spans := PackedFloat32Array() # and how far apart each pair stays.
 var _give := PackedFloat32Array()
@@ -24,6 +27,7 @@ var _frame := Transform3D()
 var _left := 0.0
 var _t := 0.0
 var _started := false
+var pressed: Array = []  # [from, to] of a blade lying on it, in body space, that holds it down.
 var _paint: ShaderMaterial
 
 
@@ -72,6 +76,7 @@ func follow(frame: Transform3D, arms: Array[Transform3D], bumps: Array, ground: 
 		for p in _rest:
 			_now.append(frame * p)
 		_was = _now.duplicate()
+		_hung = _now.duplicate()
 		_frame = frame
 	_left = minf(_left + delta, STEP * 5.0)
 	var steps := int(_left / STEP)
@@ -92,6 +97,7 @@ func follow(frame: Transform3D, arms: Array[Transform3D], bumps: Array, ground: 
 func _step(frame: Transform3D, held: PackedVector3Array, bumps: Array, ground: float) -> void:
 	_t += STEP
 	var keep := exp(-DRAG * STEP)
+	var loose := exp(-KEEP_PACE * STEP)
 	var inverse := frame.affine_inverse()
 	var gust := sin(_t * 1.7) * 0.6 + sin(_t * 3.1 + 1.0) * 0.4
 	var hang := frame * _rest
@@ -101,10 +107,12 @@ func _step(frame: Transform3D, held: PackedVector3Array, bumps: Array, ground: f
 		_was[i] = _now[i]
 	for i in range(fixed, _now.size()):
 		var p := _now[i]
-		var move := (p - _was[i]) * keep
+		var pace := hang[i] - _hung[i]
+		var move := pace + ((p - _was[i]) * keep - pace) * loose
 		_was[i] = p
-		var push := Vector3(gust * 0.5, -GRAVITY, 0.35 * sin(_t * 2.3 + (i % COLS) * 0.6)) + (hang[i] - p) * SETTLE
+		var push := Vector3(gust * 0.5, -GRAVITY, 0.0) + (hang[i] - p) * SETTLE
 		_now[i] = p + move.limit_length(0.14) + push * STEP * STEP
+	_hung = hang
 	for pass_count in 3:
 		for k in _spans.size():
 			var a := _links[k * 2]
@@ -136,6 +144,15 @@ func _step(frame: Transform3D, held: PackedVector3Array, bumps: Array, ground: f
 			var far := away.length()
 			if far < bump[2] and far > 0.0001:
 				p = near + away * (bump[2] / far)
+				moved = true
+		if not pressed.is_empty():
+			var along: Vector3 = pressed[1] - pressed[0]
+			var u: float = clampf((p.y - pressed[0].y) / along.y, 0.0, 1.0)
+			var under: Vector3 = pressed[0] + along * u
+			var off := maxf(absf(p.x - under.x), absf(p.y - under.y)) - 0.11
+			var most := under.z - 0.035 + maxf(off, 0.0) * 0.8
+			if off < 0.25 and p.z > most:
+				p.z = most
 				moved = true
 		if moved:
 			_now[i] = frame * p

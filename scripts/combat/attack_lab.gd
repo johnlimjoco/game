@@ -5,7 +5,6 @@ extends "res://scripts/core/main.gd"
 ## Edits to data/mob_attacks.json made elsewhere show up here immediately.
 ## Shares the game's lighting and pixel look by extending the main scene's script.
 
-const Art = preload("res://scripts/core/art.gd")
 const Species = preload("res://scripts/enemies/species.gd")
 const TestingGround = preload("res://scripts/core/testing_ground.gd")
 const HitZone = preload("res://scripts/combat/hit_zone.gd")
@@ -354,6 +353,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			_show(next.get_slice("/", 0), next.get_slice("/", 1))
 		KEY_1, KEY_2, KEY_3, KEY_4:
 			_speed = SPEEDS[event.keycode - KEY_1]
+		KEY_O:
+			_toggle_outline()
 		KEY_S:
 			_save()
 		KEY_U:

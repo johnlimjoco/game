@@ -122,7 +122,7 @@ func _physics_process(delta: float) -> void:
 			if leash > 0.0 and g.state == Mob.State.CHASE and target.global_position.distance_to(camps[0]) > leash:
 				g.give_up()
 				continue
-			if g.state == Mob.State.IDLE and g.global_position.distance_to(target.global_position) < g.kind.sight and (leash <= 0.0 or target.global_position.distance_to(camps[0]) < leash) and not target.is_dead():
+			if g.state == Mob.State.IDLE and g.haunt == null and g.global_position.distance_to(target.global_position) < g.kind.sight and (leash <= 0.0 or target.global_position.distance_to(camps[0]) < leash) and not target.is_dead():
 				alert_all()
 	if alive == 0 and returns:
 		_respawn -= delta

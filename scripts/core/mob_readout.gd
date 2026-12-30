@@ -24,7 +24,7 @@ func _draw() -> void:
 	for g in band.mobs:
 		if not g.is_alive():
 			continue
-		var tall: float = g.kind.height + (1.0 if g.id == "bear" else 0.5)
+		var tall: float = g.kind.height + (1.5 if g.id == "bear" else 0.5)
 		var at: Vector3 = g.get_global_transform_interpolated().origin + Vector3(0, tall, 0)
 		if cam.is_position_behind(at):
 			continue

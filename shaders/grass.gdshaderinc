@@ -1,4 +1,4 @@
-// Shared by the grass blanket and the loose blades standing in it, so both always agree on
+// Shared by the passes of the grass blanket, so they always agree on
 // how tall the grass is, where it has been trodden down and how the wind is blowing.
 
 uniform sampler2D ground_h : filter_nearest, repeat_disable;    // Ground height at each terrain corner.
@@ -75,7 +75,8 @@ float gust_at(vec2 p) {
 uniform sampler2D strokes : filter_linear_mipmap_anisotropic, repeat_enable;  // r: the tops, g: ragged clumps.
 const float STROKE_TILE = 8.0;
 
-// Above 0 where the grass is cut away, below 0 where it stands. Ragged along the edge.
+// Above 0 where the grass is cut away, below 0 where it stands. The edge
+// goes around whole clumps, not blades: detail of a pixel or so flickers as the camera moves.
 float cut_at(vec2 p, float grows, float trod, float blur) {
 	float open = max(trod, 1.0 - grows);
 	if (open < 0.06) {
@@ -84,9 +85,9 @@ float cut_at(vec2 p, float grows, float trod, float blur) {
 	if (open > 0.94) {
 		return 0.44;  // Nor in the middle of a trail.
 	}
-	float clump = textureLod(strokes, p / STROKE_TILE * 1.6, blur).g;
-	float bite = textureLod(gusts, p / 3.0, 0.0).r;  // Bigger bites out of the edge.
-	return open + clamp((clump - 0.5) * 0.46 + (bite - 0.5) * 0.85, -0.42, 0.42) - 0.5;
+	float clump = textureLod(strokes, p / STROKE_TILE, max(blur, 4.0)).g;
+	float bite = textureLod(gusts, p / 4.5, 1.5).r;  // Bigger bites out of the edge.
+	return open + clamp((clump - 0.5) * 0.55 + (bite - 0.5) * 0.55, -0.42, 0.42) - 0.5;
 }
 
 uniform vec4 dips[12];  // Small monsters, who'd vanish in full-height grass: x, z, how far around, how much.

@@ -3,10 +3,10 @@ extends "res://scripts/enemies/mob_model.gd"
 ## Every goblin shares this rig and proportions; KINDS picks skin, horns, clothes and weapon.
 ## Faces local -Z, feet at y = 0, top of the skull at HEIGHT (horns and ears reach past it).
 
-## Half the hunter, who stands 1.57 m to the crown of the hood: eyes level with the hunter's belt.
-const HEIGHT := 0.98
+## Three quarters of the hunter, who stands 1.57 m to the crown of the hood.
+const HEIGHT := 1.18
 ## From the concept's units to meters. The meshes are baked at this size: change both together.
-const SIZE := 0.67
+const SIZE := 0.807
 ## Meters its body moves ahead of its feet' true spot as a blow lands. Only for looks.
 const STEP_IN := 0.28
 const RUST := Color(0.23, 0.185, 0.165)
@@ -78,8 +78,8 @@ func build(which: Dictionary) -> void:
 	if kind.weapon == "flail":
 		_chain = _joint(wrists[1], Vector3(0, -0.36, 0.092) * SIZE)
 		for k in 4:
-			Art.sphere(_chain, 0.016, Vector3(0, -0.02 - k * 0.036, 0), IRON, Vector3(1, 1.3, 1), 6)
-		_spiked_ball(_chain, Vector3(0, -0.21, 0), 0.062)
+			Art.sphere(_chain, 0.019, Vector3(0, -0.024 - k * 0.043, 0), IRON, Vector3(1, 1.3, 1), 6)
+		_spiked_ball(_chain, Vector3(0, -0.253, 0), 0.075)
 	if kind.off == "banner":
 		_build_banner(wrists[0])
 	_bake_joints()
@@ -122,7 +122,7 @@ func _build_banner(hand: Node3D) -> void:
 	flag.material_override = Art.mat_double(BANNER)
 	# Added below a plain joint, so baking leaves the moving cloth alone.
 	var holder := _joint(hand, Vector3(0, 0.05, 0.092) * SIZE)
-	holder.scale = Vector3.ONE * 0.62
+	holder.scale = Vector3.ONE * 0.75
 	flag.set_meta("joint", true)
 	holder.add_child(flag)
 

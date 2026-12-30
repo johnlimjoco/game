@@ -10,6 +10,8 @@ extends Node3D
 const Art = preload("res://scripts/core/art.gd")
 const Solids = preload("res://scripts/level/solids.gd")
 const Grass = preload("res://scripts/level/grass.gd")
+const Trees = preload("res://scripts/level/trees.gd")
+const Plants = preload("res://scripts/level/plants.gd")
 
 const CELL := 4.0
 const ORIGIN := Vector2(-640.0, -800.0)
@@ -27,13 +29,14 @@ const BLUFF := 34.0
 const GORGE_DEPTH := 30.0
 const PLATEAU_RADIUS := 34.0
 
-const GOLD := Color(0.62, 0.57, 0.30)
-const GREEN := Color(0.42, 0.50, 0.25)
+const GOLD := Color(0.54, 0.51, 0.35)
+const GREEN := Color(0.38, 0.44, 0.29)
 const FOREST_FLOOR := Color(0.25, 0.32, 0.18)
-const ROCK := Color(0.46, 0.46, 0.48)
-const ROCK_DARK := Color(0.33, 0.33, 0.37)
-const SNOW := Color(0.90, 0.93, 0.97)
+const ROCK := Color(0.41, 0.435, 0.47)
+const ROCK_DARK := Color(0.30, 0.33, 0.375)
+const SNOW := Color(0.74, 0.78, 0.83)
 const DIRT := Color(0.52, 0.43, 0.30)
+const DIRT_FLAT := Color(0.40, 0.345, 0.265)  # Of the paths.
 const CAVE_ROCK := Color(0.47, 0.43, 0.42)
 const WOOD := Color(0.42, 0.30, 0.19)
 const WOOD_DARK := Color(0.27, 0.19, 0.13)
@@ -56,9 +59,15 @@ var crack := Vector3.ZERO
 ## Every big tree: [spot, size, which model]; and the leaf masses of each model: [middle, radius].
 var giants: Array = []
 var small_trees: Array = []
-var crowns: Array = [[], [], []]
+var crowns: Array = []  # Leaf masses of each kind of giant: the broad shapes, then the pine.
 ## Goblin bands: [position, label, kinds]. They grow along the way.
 var camps: Array = []
+var den := Vector3.INF       # The bear's.
+## The pools of light in the dark: [where on the ground, how wide, the gaps in the leaves above it].
+var pools: Array = []
+var _felled: Array = []  # Trees taken out to let that light in.
+var _sights: Array = []  # Lines along which that light has to show, from one place to the next.
+var den_view := Vector3.INF  # The pool of light from which its eyes can be glimpsed.
 
 ## Set before adding to the scene. `solid`: can be walked on. `in_steps`: build nothing yet;
 ## the owner works through steps() itself, so it can show progress.
@@ -80,8 +89,8 @@ var _river_d := PackedFloat32Array()
 var _river_y := PackedFloat32Array()
 var _cave := PackedFloat32Array()    # Below 0 is open air inside the mountain.
 var _walls: Array = []               # Spots on the cave surface: [position, direction out of the rock].
-var _vertex_mat: StandardMaterial3D
-var _leaf_mat: StandardMaterial3D
+var _vertex_mat: ShaderMaterial
+var _ground_mat: ShaderMaterial  # With the paths brushed in.
 
 
 func _ready() -> void:
@@ -97,11 +106,7 @@ func _ready() -> void:
 	_ridge.fractal_gain = 0.45
 	_ridge.frequency = 0.0017
 	_vertex_mat = Art.mat_vertex_color()
-	_leaf_mat = Art.mat_vertex_color()
-	# Leaves and trunks melt away right in front of the camera, instead of filling the view.
-	_leaf_mat.distance_fade_mode = BaseMaterial3D.DISTANCE_FADE_PIXEL_DITHER
-	_leaf_mat.distance_fade_min_distance = 1.5
-	_leaf_mat.distance_fade_max_distance = 4.5
+	_ground_mat = Art.mat_ground({"gold": GOLD, "green": GREEN, "woods": FOREST_FLOOR, "rock": ROCK, "snow": SNOW, "dirt": DIRT_FLAT})
 	if solid:
 		solids = Solids.new()
 		add_child(solids)
@@ -591,8 +596,42 @@ func _ground_color(p: Vector3, normal: Vector3, broad: float) -> Color:
 	rocky = maxf(rocky, smoothstep(170.0, 250.0, p.y + patch * 30.0))
 	c = c.lerp(ROCK.lerp(ROCK_DARK, clampf(patch, 0.0, 1.0)), rocky)
 	c = c.lerp(SNOW, smoothstep(315.0, 355.0, p.y + patch * 50.0) * smoothstep(0.36, 0.50, lerpf(broad, normal.y, 0.25) + smoothstep(380.0, 620.0, p.y) * 0.10))
-	c = c.lerp(DIRT, smoothstep(5.5, 2.5, trail_distance(p.x, p.z)) * 0.85 * trail_worn(p.x, p.z))
 	return Art.shade(c, 0.93 + _mid.get_noise_2d(p.x * 5.0, p.z * 5.0) * 0.16).srgb_to_linear()
+
+
+## What covers the ground, for the shader to paint with hard edges: green over gold, forest
+## floor, rock and snow, each 0 to 1.
+func _ground_cover(p: Vector3, normal: Vector3, broad: float) -> Array:
+	var patch := _mid.get_noise_2d(p.x * 1.6, p.z * 1.6) * 0.9 + 0.5
+	var rocky := maxf(smoothstep(0.84, 0.70, normal.y), smoothstep(170.0, 250.0, p.y + patch * 30.0))
+	var snowy := smoothstep(315.0, 355.0, p.y + patch * 50.0) * smoothstep(0.36, 0.50, lerpf(broad, normal.y, 0.25) + smoothstep(380.0, 620.0, p.y) * 0.10)
+	return [clampf(patch, 0.0, 1.0), forest_at(p.x, p.z) * lerpf(1.0, 0.75, far_bank_at(p.x, p.z)), rocky, snowy]
+
+
+## How worn the ground is by a path, 0 to 1. The shader brushes its ragged edge where this passes a half.
+func _path_at(p: Vector3) -> float:
+	return smoothstep(6.0, 1.5, trail_distance(p.x, p.z)) * trail_worn(p.x, p.z)
+
+
+## What covers every corner of the terrain, snow, and normals.
+func _paint_corners() -> Array:
+	var colors := PackedColorArray()
+	var normals := PackedVector3Array()
+	var snowy := PackedFloat32Array()
+	snowy.resize(COLS * ROWS)
+	colors.resize(COLS * ROWS)
+	normals.resize(COLS * ROWS)
+	for r in ROWS:
+		for c in COLS:
+			var i := r * COLS + c
+			var p := _point(c, r)
+			var n := Vector3(_h[r * COLS + maxi(c - 1, 0)] - _h[r * COLS + mini(c + 1, COLS - 1)], CELL * 2.0,
+				_h[maxi(r - 1, 0) * COLS + c] - _h[mini(r + 1, ROWS - 1) * COLS + c]).normalized()
+			var cover := _ground_cover(p, n, _broad_slope(p.x, p.z))
+			colors[i] = Color(cover[0], cover[1], cover[2], _path_at(p))
+			snowy[i] = cover[3]
+			normals[i] = n
+	return [colors, normals, snowy]
 
 
 ## Gap in the ground where a tunnel comes out.
@@ -607,6 +646,10 @@ func _is_doorway(p: Vector3) -> bool:
 
 
 func _build_ground() -> void:
+	var painted := _paint_corners()
+	var colors: PackedColorArray = painted[0]
+	var normals: PackedVector3Array = painted[1]
+	var snowy: PackedFloat32Array = painted[2]
 	for cz in range(0, ROWS - 1, CHUNK):
 		for cx in range(0, COLS - 1, CHUNK):
 			var mesh := Faces.new()
@@ -621,8 +664,17 @@ func _build_ground() -> void:
 						if _is_doorway(mid):
 							continue
 						var n: Vector3 = (tri[0] - tri[2]).cross(tri[0] - tri[1]).normalized()
-						mesh.add(tri[0], tri[1], tri[2], Vector3.UP, _ground_color(mid, n if n.y > 0.0 else -n, _broad_slope(mid.x, mid.z)))
-			mesh.commit(self, _vertex_mat)
+						n = n if n.y > 0.0 else -n
+						mesh.add(tri[0], tri[1], tri[2], Vector3.UP, Color.WHITE)
+						# Soft hills, but rock keeps some of its hard faces.
+						var craggy := smoothstep(0.88, 0.74, n.y) * 0.5
+						for k in range(mesh.verts.size() - 3, mesh.verts.size()):
+							var v := mesh.verts[k]
+							var i := roundi((v.z - ORIGIN.y) / CELL) * COLS + roundi((v.x - ORIGIN.x) / CELL)
+							mesh.colors[k] = colors[i]
+							mesh.uvs.append(Vector2(snowy[i], 0.0))
+							mesh.normals[k] = normals[i].lerp(n, craggy).normalized()
+			mesh.commit(self, _ground_mat)
 			if solid:
 				solids.faces(mesh.verts)
 
@@ -636,6 +688,7 @@ class Faces:
 	var verts := PackedVector3Array()
 	var normals := PackedVector3Array()
 	var colors := PackedColorArray()
+	var uvs := PackedVector2Array()  # Optional.
 
 	## Adds a triangle that faces roughly toward `out`.
 	func add(a: Vector3, b: Vector3, c: Vector3, out: Vector3, color: Color) -> void:
@@ -649,6 +702,14 @@ class Faces:
 			normals.append(n)
 			colors.append(color)
 
+	## Round everything off: each corner faces the average way of the triangles that meet there.
+	func smooth() -> void:
+		var sums := {}
+		for k in verts.size():
+			sums[verts[k]] = sums.get(verts[k], Vector3.ZERO) + normals[k]
+		for k in verts.size():
+			normals[k] = (sums[verts[k]] as Vector3).normalized()
+
 	func commit(parent: Node, material: Material) -> MeshInstance3D:
 		var mi := MeshInstance3D.new()
 		if not verts.is_empty():
@@ -657,6 +718,8 @@ class Faces:
 			arrays[Mesh.ARRAY_VERTEX] = verts
 			arrays[Mesh.ARRAY_NORMAL] = normals
 			arrays[Mesh.ARRAY_COLOR] = colors
+			if not uvs.is_empty():
+				arrays[Mesh.ARRAY_TEX_UV] = uvs
 			var mesh := ArrayMesh.new()
 			mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 			mi.mesh = mesh
@@ -787,10 +850,8 @@ func _carve_caves() -> void:
 
 
 func _cave_color(p: Vector3) -> Color:
-	var t := _mid.get_noise_3d(p.x * 3.0, p.y * 3.0, p.z * 3.0)
 	# Colder and darker toward the bottom.
-	var c := CAVE_ROCK.lerp(Color(0.30, 0.33, 0.40), smoothstep(45.0, -10.0, p.y) * 0.7)
-	return Art.shade(c, 0.85 + t * 0.5).srgb_to_linear()
+	return Art.shade(CAVE_ROCK.lerp(Color(0.30, 0.33, 0.40), smoothstep(45.0, -10.0, p.y) * 0.7), 0.85).srgb_to_linear()
 
 
 func _build_cave() -> void:
@@ -836,6 +897,7 @@ func _build_cave() -> void:
 			for tri in [[q[0], q[1], q[2]], [q[0], q[2], q[3]]]:
 				skin.add(tri[0], tri[1], tri[2], (tri[0] - tri[2]).cross(tri[0] - tri[1]) * side[3], c)
 			_walls.append([mid, (q[2] - q[0]).cross(q[3] - q[1]).normalized() * signf((q[2] - q[0]).cross(q[3] - q[1]).dot(air))])
+	skin.smooth()
 	skin.commit(self, _vertex_mat)
 	if solid:
 		solids.faces(skin.verts)
@@ -903,7 +965,7 @@ func _build_boardwalk(town: Node3D, line: PackedVector3Array) -> void:
 		boarded[i] = 1
 		for k in 2:
 			var plank := Art.box(town, Vector3(_rng.randf_range(3.2, 4.6), 0.14, 0.86), Vector3.ZERO,
-				Art.shade(WOOD, snappedf(_rng.randf_range(0.65, 1.1), 0.1)))
+				Art.step_shade(WOOD, snappedf(_rng.randf_range(0.65, 1.1), 0.1)))
 			plank.transform = Transform3D(basis_ * Basis.from_euler(Vector3(0, _rng.randf_range(-0.09, 0.09), _rng.randf_range(-0.05, 0.05))),
 				p + ahead * (k * 1.0) + Vector3(0, -0.07, 0))
 			plank.set_meta("soft", true)
@@ -967,7 +1029,7 @@ func _build_hanging_town(town: Node3D) -> void:
 		for ring in 2:
 			for k in 14:
 				var a := TAU * k / 14.0 + _rng.randf_range(-0.1, 0.1)
-				var board := Art.box(town, Vector3(radius * _rng.randf_range(0.36, 0.5), 0.25, radius * _rng.randf_range(0.45, 0.7)), Vector3.ZERO, Art.shade(WOOD, snappedf(_rng.randf_range(0.6, 1.05), 0.1)))
+				var board := Art.box(town, Vector3(radius * _rng.randf_range(0.36, 0.5), 0.25, radius * _rng.randf_range(0.45, 0.7)), Vector3.ZERO, Art.step_shade(WOOD, snappedf(_rng.randf_range(0.6, 1.05), 0.1)))
 				board.position = mid + Vector3(cos(a), 0, sin(a)) * radius * (0.26 + ring * 0.44) + Vector3(0, _rng.randf_range(-0.15, 0.15), 0)
 				board.rotation.y = PI / 2.0 - a + _rng.randf_range(-0.2, 0.2)
 		for k in 5:
@@ -1034,7 +1096,7 @@ func _build_hanging_town(town: Node3D) -> void:
 
 func _spike(town: Node3D, at: Vector3, up: float, tall: float) -> void:
 	var tip := at + Vector3(_rng.randf_range(-0.4, 0.4), up * tall, _rng.randf_range(-0.4, 0.4))
-	var spike := Art.cylinder(town, tall * 0.16 + 0.3, 0.05, 1.0, Vector3.ZERO, Art.shade(CAVE_ROCK, _rng.randf_range(0.75, 1.0)), 5)
+	var spike := Art.cylinder(town, tall * 0.16 + 0.3, 0.05, 1.0, Vector3.ZERO, Art.step_shade(CAVE_ROCK, _rng.randf_range(0.75, 1.0)), 5)
 	Art.place_between(spike, at - Vector3(0, up * 1.0, 0), tip)
 
 
@@ -1045,7 +1107,7 @@ func _hut(town: Node3D, at: Vector3, facing: float) -> void:
 	hut.scale = Vector3.ONE * _rng.randf_range(0.85, 1.25)
 	town.add_child(hut)
 	Art.box(hut, Vector3(3.6, 0.2, 3.6), Vector3(0, 0, 0), WOOD_DARK)
-	Art.box(hut, Vector3(2.5, 2.0, 2.3), Vector3(0, 1.1, 0), Art.shade(WOOD, _rng.randf_range(0.7, 1.0)))
+	Art.box(hut, Vector3(2.5, 2.0, 2.3), Vector3(0, 1.1, 0), Art.step_shade(WOOD, _rng.randf_range(0.7, 1.0)))
 	Art.box(hut, Vector3(0.8, 1.3, 0.1), Vector3(0.2, 0.8, 1.17), Color(0.09, 0.07, 0.07))
 	Art.box(hut, Vector3(2.0, 0.14, 3.0), Vector3(-0.8, 2.45, 0), Color(0.45, 0.36, 0.22), Vector3(0, 0, 33))
 	Art.box(hut, Vector3(2.0, 0.14, 3.0), Vector3(0.8, 2.45, 0), Color(0.39, 0.31, 0.20), Vector3(0, 0, -36))
@@ -1062,7 +1124,7 @@ func _bridge(town: Node3D, a: Vector3, b: Vector3) -> void:
 		var dir := (b - a).normalized()
 		walk.append(p)
 		if i > 0:
-			var plank := Art.box(town, Vector3(2.0, 0.1, 0.6), Vector3.ZERO, Art.shade(WOOD, snappedf(_rng.randf_range(0.7, 1.1), 0.1)))
+			var plank := Art.box(town, Vector3(2.0, 0.1, 0.6), Vector3.ZERO, Art.step_shade(WOOD, snappedf(_rng.randf_range(0.7, 1.1), 0.1)))
 			plank.transform = Transform3D(Basis.looking_at((p - last).normalized()) * Basis(Vector3.UP, _rng.randf_range(-0.1, 0.1)), p)
 			plank.set_meta("soft", true)
 			for side in [-1.0, 1.0]:
@@ -1097,7 +1159,7 @@ func _build_mouth(at: Vector3, inward: Vector3) -> void:
 	frame.transform = Transform3D(Basis.looking_at(dir), at)
 	for side in [-1.0, 1.0]:
 		for k in 5:
-			var rock := Art.sphere(frame, _rng.randf_range(1.5, 2.5), Vector3(side * _rng.randf_range(4.6, 6.2), k * 1.7, -1.5 - k * 0.9), Art.shade(ROCK_DARK, _rng.randf_range(0.8, 1.15)), Vector3(1.1, 0.9, 1.3), 5)
+			var rock := Art.sphere(frame, _rng.randf_range(1.5, 2.5), Vector3(side * _rng.randf_range(4.6, 6.2), k * 1.7, -1.5 - k * 0.9), Art.step_shade(ROCK_DARK, _rng.randf_range(0.8, 1.15)), Vector3(1.1, 0.9, 1.3), 5)
 			rock.rotation.y = _rng.randf() * TAU
 		Art.box(frame, Vector3(0.6, 7.0, 0.6), Vector3(side * 3.6, 3.3, 0.6), WOOD_DARK, Vector3(0, 8, side * 5))
 		Art.cylinder(frame, 0.1, 0.1, 3.4, Vector3(side * 5.4, 1.7, 3.6), WOOD, 5)
@@ -1105,7 +1167,7 @@ func _build_mouth(at: Vector3, inward: Vector3) -> void:
 		for horn in [-1.0, 1.0]:
 			Art.cylinder(frame, 0.12, 0.0, 0.9, Vector3(side * 5.4 + horn * 0.5, 4.1, 3.6), Color(0.75, 0.70, 0.58), 5, Vector3(0, 0, -horn * 40))
 	for k in 4:
-		var rock := Art.sphere(frame, 2.4, Vector3(-4.2 + k * 2.8, 8.0 + (0.8 if k in [1, 2] else 0.0), -3.4), Art.shade(ROCK_DARK, _rng.randf_range(0.85, 1.1)), Vector3(1.3, 0.85, 1.2), 5)
+		var rock := Art.sphere(frame, 2.4, Vector3(-4.2 + k * 2.8, 8.0 + (0.8 if k in [1, 2] else 0.0), -3.4), Art.step_shade(ROCK_DARK, _rng.randf_range(0.85, 1.1)), Vector3(1.3, 0.85, 1.2), 5)
 		rock.rotation.y = _rng.randf() * TAU
 	Art.box(frame, Vector3(9.2, 0.7, 0.8), Vector3(0, 6.6, 0.6), WOOD_DARK, Vector3(0, 0, 3))
 	Art.box(frame, Vector3(7.0, 0.4, 0.5), Vector3(0.3, 5.7, 0.8), WOOD, Vector3(0, 0, -5))
@@ -1129,7 +1191,7 @@ func _model(build: Callable) -> Mesh:
 
 
 ## Scatter copies in square blocks, so whatever is out of view isn't drawn.
-func _scatter(mesh: Mesh, spots: Array, block: float, far := 0.0, shadows := true, material := _vertex_mat) -> void:
+func _scatter(mesh: Mesh, spots: Array, block: float, far := 0.0, shadows := true, material := _vertex_mat, from := 0.0) -> void:
 	var blocks := {}
 	for t: Transform3D in spots:
 		var key := Vector2i(floori(t.origin.x / block), floori(t.origin.z / block))
@@ -1151,10 +1213,22 @@ func _scatter(mesh: Mesh, spots: Array, block: float, far := 0.0, shadows := tru
 		mi.multimesh = mm
 		mi.material_override = material
 		mi.position = mid
+		mi.visibility_range_begin = from
 		mi.visibility_range_end = far
+		mi.lod_bias = 2.0  # Trees turned angular too close by.
 		if not shadows:
 			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(mi)
+
+
+## Trees of one kind, with fewer, bigger dabs for leaves farther off.
+func _plant(wood: Mesh, leaves: Mesh, far_leaves: Mesh, shader: String, spots: Array, far_wood := wood) -> void:
+	const FAR := 85.0
+	const BRANCHES := 60.0  # Small branches turn to scribble past here.
+	_scatter(wood, spots, 90.0, BRANCHES, true, Trees.material("tree_wood"))
+	_scatter(far_wood, spots, 90.0, 0.0, true, Trees.material("tree_wood_far"), BRANCHES)
+	_scatter(leaves, spots, 90.0, FAR, true, Trees.material(shader))
+	_scatter(far_leaves, spots, 90.0, 0.0, false, Trees.material("tree_dabs_crown"), FAR)
 
 
 ## 1 where the forest is ancient and closed overhead, fading out up the mountainsides.
@@ -1194,36 +1268,29 @@ func forest_depth(x: float, z: float) -> float:
 	return smoothstep(0.12, 0.98, sum / n)
 
 
+## Which of the broad trees stands at a spot. No dice, which would move everything after.
+func _broad_shape(p: Vector2) -> int:
+	return absi(hash(Vector2i(floori(p.x), floori(p.y)))) % Trees.SHAPES.size()
+
+
+## Solid trunks that lean and wind like the ones drawn.
+func _block_trunks(t: Transform3D, shape: int, size: float, layers: int) -> void:
+	for part: Array in Trees.trunks(shape):
+		var from: Vector3 = t * (part[0] * size)
+		var to: Vector3 = t * (part[1] * size)
+		var up := (to - from).normalized()
+		var side := up.cross(Vector3.FORWARD).normalized()
+		var radius: float = part[2] * size * t.basis.x.length()
+		solids.cylinder(Transform3D(Basis(side, up, side.cross(up)), (from + to) * 0.5), radius, from.distance_to(to) + radius * 0.5, layers)
+
+
 ## The old forest: huge trunks whose crowns meet overhead, with ferns, roots and fallen logs below.
 func _build_giants() -> void:
-	var bark := Color(0.31, 0.24, 0.18)
-	var moss := Color(0.27, 0.34, 0.17)
 	# Leaf masses, shared by the models and by the check of how much sky shows through.
-	crowns[0] = [[Vector3(0, 25, 0), 7.2], [Vector3(6.2, 21.5, 1.5), 5.4], [Vector3(-4.6, 22, 5.0), 5.6], [Vector3(-3.6, 21, -5.6), 5.5], [Vector3(3.4, 20.5, -5.8), 4.6]]
-	crowns[1] = [[Vector3(1.5, 29, 0), 6.4], [Vector3(-5.4, 25, 2.6), 5.6], [Vector3(4.8, 24, 5.0), 5.0], [Vector3(1.8, 23.5, -6.0), 5.6], [Vector3(-5.2, 19.5, -3.6), 4.0]]
-	crowns[2] = [[Vector3(0, 15, 0), 7.6], [Vector3(0, 20, 0), 6.6], [Vector3(0, 25, 0), 5.4], [Vector3(0, 30, 0), 4.0], [Vector3(0, 34.5, 0), 2.8]]
-	var models: Array = []
-	for kind in 3:
-		models.append(_model(func(node: Node3D) -> void:
-			var tall: float = [21.0, 24.0, 33.0][kind]
-			Art.cylinder(node, 1.45, 0.62, tall, Vector3(0, tall / 2.0 - 0.5, 0), bark, 4)
-			for k in 5:
-				# Roots flare out over the ground.
-				var a := TAU * k / 5.0 + kind
-				var out := Vector3(cos(a), 0, sin(a))
-				Art.place_between(Art.cylinder(node, 0.28, 0.75, 1.0, Vector3.ZERO, Art.shade(bark, 0.9), 3), out * (3.6 + (k % 2)) - Vector3(0, 0.7, 0), out * 0.5 + Vector3(0, 2.8, 0))
-			Art.sphere(node, 1.5, Vector3(0.5, 1.0, 0.4), moss, Vector3(1, 0.8, 1), 3)
-			if kind < 2:
-				for leaf in crowns[kind]:
-					Art.place_between(Art.cylinder(node, 0.5, 0.24, 1.0, Vector3.ZERO, bark, 3), Vector3(0, leaf[0].y * 0.62, 0), leaf[0])
-					var shade_: float = 0.72 + 0.02 * (leaf[0].y - 19.0) + 0.05 * kind
-					Art.sphere(node, leaf[1], leaf[0], Art.shade(Color(0.27, 0.39, 0.17), shade_), Vector3(1.08, 0.72, 1.08), 3)
-			else:
-				for k in 5:
-					Art.place_between(Art.cylinder(node, 0.16, 0.04, 1.0, Vector3.ZERO, bark, 3), Vector3(0, 7.0 + k * 1.2, 0), Vector3(cos(k * 2.4) * 3.0, 7.4 + k * 1.2, sin(k * 2.4) * 3.0))
-				for leaf in crowns[2]:
-					Art.cylinder(node, leaf[1], leaf[1] * 0.18, 6.4, leaf[0] + Vector3(0, 0.6, 0), Art.shade(Color(0.15, 0.27, 0.19), 0.72 + 0.016 * leaf[0].y), 4, Vector3(0, leaf[0].y * 9.0, 0))))
-	var spots := [[], [], []]
+	crowns = Trees.SHAPES.map(func(shape: Dictionary) -> Array: return shape.crown)
+	var pine := crowns.size()
+	crowns.append([[Vector3(0, 15, 0), 7.6], [Vector3(0, 20, 0), 6.6], [Vector3(0, 25, 0), 5.4], [Vector3(0, 30, 0), 4.0], [Vector3(0, 34.5, 0), 2.8]])
+	var spots := crowns.map(func(_c: Array) -> Array: return [])
 	const APART := 10.5
 	var fork := Vector2(field_trail[-1].x, field_trail[-1].z)
 	var x := -560.0
@@ -1251,32 +1318,29 @@ func _build_giants() -> void:
 				continue
 			var size := _rng.randf_range(0.82, 1.28) * lerpf(0.7, 1.0, smoothstep(112.0, 80.0, y))
 			var kind := 2 if _rng.randf() < lerpf(0.12, 0.5, smoothstep(150.0, -60.0, p.y)) else _rng.randi() % 2
+			# Broad trees give the cover: half the pines give way. (No dice, which would move everything after.)
+			if kind == 2 and posmod(floori(p.x) + floori(p.y), 2) == 0:
+				kind = 0
+			kind = pine if kind == 2 else _broad_shape(p)
 			var t := Transform3D(Basis(Vector3.UP, _rng.randf() * TAU).scaled(Vector3(size, size * _rng.randf_range(0.92, 1.12), size)), Vector3(p.x, y - 0.4, p.y))
 			spots[kind].append(t)
 			giants.append([t, kind])
 		x += APART
-	for kind in 3:
-		_scatter(models[kind], spots[kind], 90.0, 0.0, true, _leaf_mat)
+	_open_canopy(spots)
+	_choose_den()
+	for kind in pine:
+		var seed_ := kind + 1
+		_plant(Trees.broad_wood(kind, 1.0, seed_), Trees.broad_leaves(kind, 1.0, seed_), Trees.broad_leaves(kind, 1.0, seed_, true), "tree_dabs_crown", spots[kind], Trees.broad_wood(kind, 1.0, seed_, true))
+	_plant(Trees.pine_wood(10.5, 36.5, 7.8, 1.0, 9, 3), Trees.pine_leaves(10.5, 36.5, 7.8, 9, 3), Trees.pine_leaves(10.5, 36.5, 7.8, 9, 3, true), "tree_dabs_crown", spots[pine])
 	if solid:
 		for g in giants:
 			var t: Transform3D = g[0]
-			var size := t.basis.x.length()
-			solids.cylinder(t.translated_local(Vector3(0, 8.0, 0)), 1.6 * size, 18.0 * size)
+			if g[1] == pine:
+				solids.cylinder(t.translated_local(Vector3(0, 8.0, 0)), 1.6 * t.basis.x.length(), 18.0 * t.basis.x.length())
+			else:
+				_block_trunks(t, g[1], 1.0, Solids.WORLD | Solids.CAMERA)
 
 	# Ferns, thickest near the ways through.
-	var fern := Faces.new()
-	for k in 7:
-		var a := TAU * k / 7.0
-		var out := Vector3(cos(a), 0, sin(a))
-		var side := Vector3(-out.z, 0, out.x)
-		var green := Art.shade(Color(0.24, 0.38, 0.17), 0.85 + 0.1 * (k % 3)).srgb_to_linear()
-		var bend := out * 0.55 + Vector3(0, 0.62, 0)
-		var tip := out * 1.15 + Vector3(0, 0.42, 0)
-		for up in [1.0, -1.0]:
-			fern.add(Vector3.ZERO, bend - side * 0.2, bend + side * 0.2, Vector3.UP * up, green)
-			fern.add(bend - side * 0.2, tip, bend + side * 0.2, Vector3.UP * up, green)
-	var fern_mesh := fern.commit(self, _vertex_mat)
-	fern_mesh.visible = false
 	var ferns: Array = []
 	var logs: Array = []
 	var ways: Array = []
@@ -1296,16 +1360,88 @@ func _build_giants() -> void:
 		ferns.append(Transform3D(Basis(Vector3.UP, _rng.randf() * TAU).scaled(Vector3.ONE * size), Vector3(p.x, height_at(p.x, p.y) - 0.04, p.y)))
 		if n % 260 == 0 and trail_distance(p.x, p.y) > 7.0:
 			logs.append(Transform3D(Basis.from_euler(Vector3(0, _rng.randf() * TAU, _rng.randf_range(-0.08, 0.08))).scaled(Vector3.ONE * _rng.randf_range(0.8, 1.3)), Vector3(p.x, height_at(p.x, p.y) + 0.5, p.y)))
-	_scatter(fern_mesh.mesh, ferns, 40.0, 120.0, false, _leaf_mat)
+	var wild := _overgrow_the_dark(ferns)
+	_lay_undergrowth(ferns, ways + wild)
 	_scatter(_model(func(node: Node3D) -> void:
-		Art.cylinder(node, 0.95, 0.7, 11.0, Vector3.ZERO, Art.shade(bark, 0.85), 4, Vector3(0, 0, 90))
+		Art.cylinder(node, 0.95, 0.7, 11.0, Vector3.ZERO, Art.shade(Trees.BARK, 0.85), 4, Vector3(0, 0, 90))
 		for k in 4:
-			Art.sphere(node, 0.8, Vector3(-4.0 + k * 2.5, 0.45, 0.1), moss, Vector3(1.5, 0.6, 1.0), 3)), logs, 120.0)
+			Art.sphere(node, 0.8, Vector3(-4.0 + k * 2.5, 0.45, 0.1), Trees.MOSS, Vector3(1.5, 0.6, 1.0), 3)), logs, 120.0)
 	if solid:
 		for t: Transform3D in logs:
 			var size := t.basis.x.length()
-			solids.cylinder(t.rotated_local(Vector3.BACK, PI / 2.0), 0.85 * size, 11.0 * size, Solids.WORLD)
+			solids.cylinder(t.rotated_local(Vector3.BACK, PI / 2.0), 0.85 * size, 11.0 * size, Solids.WORLD | Solids.LOG)
+	var standing := giants
+	giants = giants + _felled  # The beams elsewhere stay as they were.
 	_build_sunbeams(ways)
+	giants = standing
+	_light_pools()
+
+
+## No way leads through the dark, so its undergrowth follows the light: thickest from one pool to the next.
+## Returns the spots it grew around.
+func _overgrow_the_dark(ferns: Array) -> Array:
+	var spots: Array = []
+	for i in pools.size():
+		var from: Vector3 = pools[i][0]
+		for pool: Array in pools:
+			var to: Vector3 = pool[0]
+			var far := from.distance_to(to)
+			if far < 62.0:
+				for k in int(far / 6.0) + 1:
+					spots.append(from.lerp(to, k * 6.0 / maxf(far, 6.0)))
+	var dice := RandomNumberGenerator.new()  # Its own, so nothing else moves.
+	dice.seed = 5
+	for n in 9000 if not spots.is_empty() else 0:
+		var near: Vector3 = spots[dice.randi() % spots.size()]
+		var p := Vector2(near.x + dice.randfn(0.0, 17.0), near.z + dice.randfn(0.0, 17.0))
+		if forest_at(p.x, p.y) < 0.35 or trail_distance(p.x, p.y) < 12.0 or gorge_at(p.x, p.y) > 0.05 or _mid.get_noise_2d(p.x * 3.0, p.y * 3.0) < -0.12:
+			continue
+		if absf(height_at(p.x + 2.0, p.y) - height_at(p.x - 2.0, p.y)) + absf(height_at(p.x, p.y + 2.0) - height_at(p.x, p.y - 2.0)) > 3.6:
+			continue
+		ferns.append(Transform3D(Basis(Vector3.UP, dice.randf() * TAU).scaled(Vector3.ONE * dice.randf_range(0.6, 1.5)), Vector3(p.x, height_at(p.x, p.y) - 0.04, p.y)))
+	return spots
+
+
+## Five kinds of plants under the trees. They grow in drifts, each kind mostly among its own.
+func _lay_undergrowth(ferns: Array, ways: Array) -> void:
+	var beds := Plants.KINDS.map(func(_k: String) -> Array: return [])
+	var dice := RandomNumberGenerator.new()  # Its own, so nothing else moves.
+	dice.seed = 77
+	for t: Transform3D in ferns:
+		# Most of what were ferns still are.
+		beds[0 if dice.randf() < 0.6 else _drift(t.origin, dice)].append(t)
+	for n in 15000:
+		var near: Vector3 = ways[dice.randi() % ways.size()]
+		var p := Vector2(near.x + dice.randfn(0.0, 26.0), near.z + dice.randfn(0.0, 26.0))
+		var at := Vector3(p.x, 0, p.y)
+		var kind := _drift(at, dice)
+		var bare := (3.0 if trail_worn(p.x, p.y) > 0.5 else 1.4) + (0.9 if Plants.TALL[kind] else 0.0)
+		if forest_at(p.x, p.y) < 0.2 or trail_distance(p.x, p.y) < bare or gorge_at(p.x, p.y) > 0.05 or p.distance_to(Vector2(cave_mouth.x, cave_mouth.z)) < 13.0:
+			continue
+		if absf(height_at(p.x + 2.0, p.y) - height_at(p.x - 2.0, p.y)) + absf(height_at(p.x, p.y + 2.0) - height_at(p.x, p.y - 2.0)) > 3.6:
+			continue
+		# Room to see and fight around the camps.
+		if Plants.TALL[kind] and camps.any(func(camp: Array) -> bool: return Vector2(camp[0].x - p.x, camp[0].z - p.y).length() < 10.0):
+			continue
+		at.y = height_at(p.x, p.y) - 0.04
+		beds[kind].append(Transform3D(Basis(Vector3.UP, dice.randf() * TAU).scaled(Vector3.ONE * dice.randf_range(0.7, 1.35)), at))
+	var paint := ShaderMaterial.new()
+	paint.shader = preload("res://shaders/fern.gdshader")
+	paint.set_shader_parameter("strength", 0.98)
+	paint.set_shader_parameter("sun_color", 1.0)
+	paint.set_shader_parameter("strokes", Art.brush())
+	# Taken away last, so that nothing else moves.
+	for k in beds.size():
+		if Plants.KINDS[k] != "fern":
+			beds[k] = beds[k].filter(func(t: Transform3D) -> bool: return not _near_den(t.origin))
+	for k in beds.size():
+		_scatter(Plants.make(Plants.KINDS[k]), beds[k], 40.0, 45.0 if k == 0 else 32.0, false, paint)
+		_scatter(Plants.make(Plants.KINDS[k], true), beds[k], 40.0, 120.0 if k == 0 else 80.0, false, paint, 45.0 if k == 0 else 32.0)
+
+
+func _drift(at: Vector3, dice: RandomNumberGenerator) -> int:
+	var place := _mid.get_noise_2d(at.x * 2.2 + 300.0, at.z * 2.2) * 2.6 + 2.5 + dice.randfn(0.0, 0.55)
+	return clampi(floori(place), 0, Plants.KINDS.size() - 1)
 
 
 ## Faint slanting beams where light finds a gap.
@@ -1317,6 +1453,7 @@ func _build_sunbeams(ways: Array) -> void:
 	beam.vertex_color_use_as_albedo = true
 	beam.cull_mode = BaseMaterial3D.CULL_DISABLED
 	beam.disable_fog = true
+	beam.render_priority = -95  # Before the gloom, which hides those behind it.
 	var down := -(Basis.from_euler(Vector3(deg_to_rad(-42.0), deg_to_rad(38.0), 0)).z)
 	var blocks := {}
 	for n in 130:
@@ -1333,16 +1470,20 @@ func _build_sunbeams(ways: Array) -> void:
 			blocks[key] = [PackedVector3Array(), PackedColorArray()]
 		var verts: PackedVector3Array = blocks[key][0]
 		var tints: PackedColorArray = blocks[key][1]
+		# None in the dark stretch, where only the pools of light should show the way.
+		var unlit := darkness_at(foot.x, foot.z) > 0.35
 		var wide := _rng.randf_range(1.2, 3.2)
 		for turn in 2:
 			var side := down.cross(Vector3.UP).normalized().rotated(down, turn * PI / 2.0) * wide
 			var bright := Color(1.0, 0.93, 0.66, _rng.randf_range(0.05, 0.10))
 			var none := Color(1.0, 0.93, 0.66, 0.0)
-			for half in [-1.0, 1.0]:
+			for half: float in ([] if unlit else [-1.0, 1.0]):
 				verts.append_array([foot, mid, mid + side * half, mid, top, mid + side * half])
 				tints.append_array([none, bright, none, bright, none, none])
 		blocks[key] = [verts, tints]
 	for key in blocks:
+		if blocks[key][0].is_empty():
+			continue
 		var arrays := []
 		arrays.resize(Mesh.ARRAY_MAX)
 		arrays[Mesh.ARRAY_VERTEX] = blocks[key][0]
@@ -1388,15 +1529,8 @@ func sky_seen_from(eye: Vector3) -> float:
 
 
 func _build_plants() -> void:
-	var pine := func(shade: float, node: Node3D) -> void:
-		Art.cylinder(node, 0.32, 0.2, 2.6, Vector3(0, 1.3, 0), Color(0.30, 0.22, 0.16), 3)
-		for k in 3:
-			Art.cylinder(node, 2.2 - k * 0.55, 0.0, 2.9, Vector3(0, 3.0 + k * 1.65, 0), Art.shade(Color(0.17, 0.29, 0.21), shade + k * 0.1), 5, Vector3(0, k * 40.0, 0))
-	var leafy := func(node: Node3D) -> void:
-		Art.cylinder(node, 0.36, 0.22, 3.2, Vector3(0, 1.6, 0), Color(0.36, 0.27, 0.19), 3)
-		for k in 4:
-			var a := k * 2.2
-			Art.sphere(node, 1.7 - k * 0.18, Vector3(cos(a) * 0.9, 3.9 + k * 0.75, sin(a) * 0.9), Art.shade(Color(0.36, 0.46, 0.20), 0.85 + k * 0.09), Vector3(1, 0.85, 1), 4)
+	# Where the dice stood when the layout was approved: small trees and rocks stay where they were.
+	_rng.state = -3581967514654825790
 	var kinds := [[], [], []]
 	var x := -560.0
 	while x < 560.0:
@@ -1419,14 +1553,27 @@ func _build_plants() -> void:
 				kinds[2 if _rng.randf() < leaf_chance else _rng.randi() % 2].append(t)
 			z += 7.0
 		x += 7.0
+	# Taken away last, so that nothing else moves. Young trees have branches down low.
+	for k in kinds.size():
+		kinds[k] = kinds[k].filter(func(t: Transform3D) -> bool:
+			var size := t.basis.x.length()
+			return _from_sights(Vector2(t.origin.x, t.origin.z)) > 0.6 + 2.3 * size and not pools.any(func(pool: Array) -> bool:
+				return Vector2(pool[0].x - t.origin.x, pool[0].z - t.origin.z).length() < pool[1] + 1.8 * size))
 	small_trees = kinds[0] + kinds[1] + kinds[2]
-	_scatter(_model(func(n: Node3D) -> void: pine.call(0.85, n)), kinds[0], 90.0, 0.0, true, _leaf_mat)
-	_scatter(_model(func(n: Node3D) -> void: pine.call(1.1, n)), kinds[1], 90.0, 0.0, true, _leaf_mat)
-	_scatter(_model(leafy), kinds[2], 90.0, 0.0, true, _leaf_mat)
+	_plant(Trees.pine_wood(1.5, 8.0, 2.2, 0.22, 6, 5), Trees.pine_leaves(1.5, 8.0, 2.2, 6, 5), Trees.pine_leaves(1.5, 8.0, 2.2, 6, 5, true), "tree_dabs_young", kinds[0] + kinds[1])
+	var young := Trees.SHAPES.map(func(_s: Dictionary) -> Array: return [])
+	for t: Transform3D in kinds[2]:
+		young[_broad_shape(Vector2(t.origin.x, t.origin.z))].append(t)
+	for k in young.size():
+		var seed_ := k + 11
+		_plant(Trees.broad_wood(k, Trees.YOUNG, seed_), Trees.broad_leaves(k, Trees.YOUNG, seed_), Trees.broad_leaves(k, Trees.YOUNG, seed_, true), "tree_dabs_young", young[k], Trees.broad_wood(k, Trees.YOUNG, seed_, true))
 	if solid:
-		for t: Transform3D in small_trees:
+		for t: Transform3D in kinds[0] + kinds[1]:
 			var size := t.basis.x.length()
 			solids.cylinder(t.translated_local(Vector3(0, 1.4, 0)), 0.34 * size, 3.4 * size, Solids.WORLD)
+		for k in young.size():
+			for t: Transform3D in young[k]:
+				_block_trunks(t, k, Trees.YOUNG, Solids.WORLD)
 
 	_lay_grass()
 
@@ -1503,7 +1650,7 @@ func _build_landmarks() -> void:
 		for gz in range(-6, 7):
 			var p := Vector3(gx, 0, gz) * 3.0
 			if p.length() < 19.0 and _rng.randf() > 0.18:
-				Art.box(ring, Vector3(2.8, 0.4, 2.8), plateau + p + Vector3(0, _rng.randf_range(-0.12, 0.02), 0), Art.shade(Color(0.62, 0.60, 0.55), snappedf(_rng.randf_range(0.8, 1.02), 0.04)), Vector3(_rng.randf_range(-2, 2), _rng.randf_range(-4, 4), _rng.randf_range(-2, 2)))
+				Art.box(ring, Vector3(2.8, 0.4, 2.8), plateau + p + Vector3(0, _rng.randf_range(-0.12, 0.02), 0), Art.step_shade(Color(0.62, 0.60, 0.55), snappedf(_rng.randf_range(0.8, 1.02), 0.04)), Vector3(_rng.randf_range(-2, 2), _rng.randf_range(-4, 4), _rng.randf_range(-2, 2)))
 	if solid:
 		solids.parts(ring)
 	Art.bake(ring)
@@ -1522,7 +1669,7 @@ func _build_landmarks() -> void:
 	for k in 14:
 		var a := TAU * k / 14.0
 		var tall := 5.0 + 7.0 * maxf(sin(a * 0.5 + 0.4), 0.0) + _rng.randf_range(-0.8, 0.8)
-		Art.box(ruin, Vector3(2.5, tall, 1.2), spot + Vector3(cos(a) * 5.2, tall / 2.0 - 0.6, sin(a) * 5.2), Art.shade(Color(0.60, 0.58, 0.53), _rng.randf_range(0.85, 1.0)), Vector3(0, 90.0 - rad_to_deg(a), 0))
+		Art.box(ruin, Vector3(2.5, tall, 1.2), spot + Vector3(cos(a) * 5.2, tall / 2.0 - 0.6, sin(a) * 5.2), Art.step_shade(Color(0.60, 0.58, 0.53), _rng.randf_range(0.85, 1.0)), Vector3(0, 90.0 - rad_to_deg(a), 0))
 	for k in 6:
 		var p := _along(field_trail, 0.12 + k * 0.13)
 		p.x += 7.0 if k % 2 == 0 else -7.0
@@ -1546,7 +1693,7 @@ func _build_landmarks() -> void:
 			var a := TAU * k / 4.0 + 0.6
 			var p := at + Vector3(cos(a), 0, sin(a)) * 5.5
 			p.y = height_at(p.x, p.z)
-			Art.cylinder(tents, 1.9, 0.12, 2.6, p + Vector3(0, 1.2, 0), Art.shade(Color(0.50, 0.37, 0.24), _rng.randf_range(0.8, 1.1)), 4)
+			Art.cylinder(tents, 1.9, 0.12, 2.6, p + Vector3(0, 1.2, 0), Art.step_shade(Color(0.50, 0.37, 0.24), _rng.randf_range(0.8, 1.1)), 4)
 	if solid:
 		solids.parts(tents, Solids.WORLD)
 	Art.bake(tents)
@@ -1573,7 +1720,7 @@ func _build_bridge_and_river() -> void:
 			continue
 		var dir := (field_trail[i + 1] - field_trail[i - 1]).normalized()
 		var deck := Basis.looking_at(dir)
-		var slab := Art.box(bridge, Vector3(5.6, 0.7, 2.2), Vector3.ZERO, Art.shade(Color(0.60, 0.58, 0.53), _rng.randf_range(0.88, 1.0)))
+		var slab := Art.box(bridge, Vector3(5.6, 0.7, 2.2), Vector3.ZERO, Art.step_shade(Color(0.60, 0.58, 0.53), _rng.randf_range(0.88, 1.0)))
 		slab.transform = Transform3D(deck, p + Vector3(0, -0.3, 0))
 		slab.set_meta("soft", true)
 		for side in [-1.0, 1.0]:
@@ -1592,7 +1739,7 @@ func _build_bridge_and_river() -> void:
 		var b := river[i + 4]
 		var ahead := river[mini(i + 5, river.size() - 1)] - river[maxi(i - 1, 0)]
 		var wide := Vector3(-ahead.z, 0, ahead.x).normalized() * 12.0
-		var c := Art.shade(Color(0.34, 0.52, 0.62), _rng.randf_range(0.9, 1.1)).srgb_to_linear()
+		var c := Color(0.34, 0.52, 0.62).srgb_to_linear()
 		water.add(a - wide, b - wide, a + wide, Vector3.UP, c)
 		water.add(b - wide, b + wide, a + wide, Vector3.UP, c)
 	water.commit(self, _vertex_mat)
@@ -1637,7 +1784,7 @@ func _build_rope_bridge() -> void:
 			if gap:
 				continue
 			var ahead: Vector3 = (span[i + 1] - span[i]).normalized()
-			var plank := Art.box(bridge, Vector3(_rng.randf_range(2.1, 2.9), 0.12, 0.55), Vector3.ZERO, Art.shade(WOOD, snappedf(_rng.randf_range(0.5, 0.95), 0.1)))
+			var plank := Art.box(bridge, Vector3(_rng.randf_range(2.1, 2.9), 0.12, 0.55), Vector3.ZERO, Art.step_shade(WOOD, snappedf(_rng.randf_range(0.5, 0.95), 0.1)))
 			plank.transform = Transform3D(Basis.looking_at(ahead) * Basis.from_euler(Vector3(0, _rng.randf_range(-0.14, 0.14), _rng.randf_range(-0.10, 0.10))), span[i].lerp(span[i + 1], k / 3.0))
 			plank.set_meta("soft", true)
 	if solid:
@@ -1653,7 +1800,7 @@ func _hide_crack() -> void:
 	dir.y = 0.0
 	cover.transform = Transform3D(Basis.looking_at(dir.normalized()), crack)
 	for spot in [[-4.6, 1.4, -0.5, 2.6], [4.9, 1.2, -0.8, 2.8], [-4.4, 4.6, -2.2, 2.5], [4.5, 4.8, -2.4, 2.4], [-1.8, 7.0, -3.2, 2.5], [1.9, 7.2, -3.4, 2.6], [-3.2, 0.5, 3.4, 1.7], [3.9, 0.3, 4.8, 1.3]]:
-		var rock := Art.sphere(cover, spot[3], Vector3(spot[0], spot[1], spot[2]), Art.shade(ROCK, _rng.randf_range(0.82, 1.0)), Vector3(1.1, 0.95, 1.2), 5)
+		var rock := Art.sphere(cover, spot[3], Vector3(spot[0], spot[1], spot[2]), Art.step_shade(ROCK, _rng.randf_range(0.82, 1.0)), Vector3(1.1, 0.95, 1.2), 5)
 		rock.rotation = Vector3(_rng.randf_range(-0.3, 0.3), _rng.randf() * TAU, 0)
 	var trunk := Art.cylinder(cover, 0.36, 0.16, 1.0, Vector3.ZERO, Color(0.33, 0.28, 0.24), 5)
 	Art.place_between(trunk, Vector3(-4.2, 0.0, 2.6), Vector3(3.6, 5.8, 1.2))
@@ -1662,7 +1809,7 @@ func _hide_crack() -> void:
 		var root := Vector3(-4.2, 0.0, 2.6).lerp(Vector3(3.6, 5.8, 1.2), 0.35 + k * 0.14)
 		Art.place_between(branch, root, root + Vector3(_rng.randf_range(-1.2, 1.2), _rng.randf_range(0.8, 2.0), _rng.randf_range(-0.6, 1.2)))
 	for k in 9:
-		var bush := Art.sphere(cover, _rng.randf_range(0.5, 1.0), Vector3([-3.4, 3.2][k % 2] + _rng.randf_range(-1.2, 1.2), 0.4, _rng.randf_range(0.8, 5.2)), Art.shade(Color(0.28, 0.37, 0.18), _rng.randf_range(0.8, 1.1)), Vector3(1.2, 0.8, 1.1), 4)
+		var bush := Art.sphere(cover, _rng.randf_range(0.5, 1.0), Vector3([-3.4, 3.2][k % 2] + _rng.randf_range(-1.2, 1.2), 0.4, _rng.randf_range(0.8, 5.2)), Art.step_shade(Color(0.28, 0.37, 0.18), _rng.randf_range(0.8, 1.1)), Vector3(1.2, 0.8, 1.1), 4)
 		bush.set_meta("soft", true)
 	# Creepers hanging over the opening.
 	for k in 9:
@@ -1709,10 +1856,219 @@ func roosts() -> Array[Vector3]:
 			var y := height_at(x, z)
 			if old_growth_at(x, z, y) < 0.8 or _broad_slope(x, z) < 0.82:
 				continue
+			if darkness_at(x, z) > 0.02:
+				continue  # None by the dark: they would drive off those its lights draw in.
 			var at := Vector3(x, y, z)
 			if out.all(func(r): return r.distance_to(at) > ROOST_GAP):
 				out.append(at)
 	return out
+
+
+## The heart of the forest, in the far west, where hardly any light gets in: 0 outside, 1 in its middle.
+## It lies along the west trail but well off it. Its first faint shade just takes in the trail, and
+## from there it builds up over a long walk, so there is no edge to it anywhere. No path leads in.
+const DARK_HEART := [Vector2(-310, 20), Vector2(-215, 140)]
+
+
+func darkness_at(x: float, z: float) -> float:
+	const BEGINS := 215.0
+	const FULL := 105.0
+	var at := Vector2(x, z)
+	var away := at.distance_to(Geometry2D.get_closest_point_to_segment(at, DARK_HEART[0], DARK_HEART[1]))
+	if away > BEGINS:
+		return 0.0
+	# None out past the trees: by the river, or up on the mountain.
+	return smoothstep(BEGINS, FULL, away) * smoothstep(222.0, 140.0, z) * smoothstep(112.0, 70.0, height_at(x, z))
+
+
+## What draws the curious in, instead of a path: gaps in the canopy that let light down here and there,
+## the first and last in sight of the west trail, and each of the others in sight of one before. No two are
+## alike: some are a wide break in the leaves, some a few thin rays.
+func _lay_pools() -> void:
+	# [x, z, how wide, how many gaps]
+	const SPOTS := [[-88, 34, 3.4, 2], [-111, 62, 5.6, 3], [-150, 47, 2.6, 1], [-172, 79, 4.4, 4], [-168, 118, 3.0, 2],
+		[-209, 58, 6.4, 3], [-226, 96, 2.8, 2], [-262, 71, 4.0, 1], [-246, 128, 5.0, 4], [-291, 38, 3.2, 3], [-318, 88, 5.2, 2], [-143, 4, 4.2, 3]]
+	var dice := RandomNumberGenerator.new()  # Its own, so nothing else moves.
+	dice.seed = 11
+	for spot: Array in SPOTS:
+		# The most even ground close by.
+		var best := -INF
+		var on := Vector2(spot[0], spot[1])
+		for k in 25:
+			var p := Vector2(spot[0], spot[1]) + Vector2(k % 5 - 2, k / 5 - 2) * 3.0
+			var good := _broad_slope(p.x, p.y) - p.distance_to(Vector2(spot[0], spot[1])) * 0.004
+			if good > best:
+				best = good
+				on = p
+		var wide: float = spot[2]
+		# Each gap: [where across the pool, half its width and length, how much light].
+		var gaps: Array = []
+		var turn := dice.randf() * TAU
+		for k: int in spot[3]:
+			var size := wide * (1.0 if spot[3] == 1 else (0.72 if k == 0 else dice.randf_range(0.20, 0.42)))
+			var out := Vector2.ZERO if spot[3] == 1 else Vector2.from_angle(turn + k * dice.randf_range(1.6, 2.6)) * (wide * 0.25 if k == 0 else wide - size * 0.8)
+			gaps.append([out, Vector2(size, size * dice.randf_range(0.55, 0.95)), dice.randf_range(0.55, 1.25)])
+		pools.append([Vector3(on.x, height_at(on.x, on.y), on.y), wide, gaps])
+
+
+## Take out the trees whose crowns hang over a pool of light, and those that hide it from the last.
+func _open_canopy(spots: Array) -> void:
+	_lay_pools()
+	# What has to show from where: the first and last pools from the trail, and then one from another.
+	const SIGHTS := [[-1, 0], [-1, 11], [0, 1], [1, 3], [3, 5], [3, 6], [6, 7], [6, 8], [11, 2], [2, 5], [5, 9], [7, 10]]
+	for pair: Array in SIGHTS:
+		var to: Vector3 = pools[pair[1]][0]
+		var from: Vector3 = west_trail[0] if pair[0] < 0 else pools[pair[0]][0]
+		if pair[0] < 0:
+			for p in west_trail:
+				if p.distance_to(to) < from.distance_to(to):
+					from = p
+		_sights.append([Vector2(from.x, from.z), Vector2(to.x, to.z)])
+	var over := func(t: Transform3D, kind: int) -> bool:
+		var foot := Vector2(t.origin.x, t.origin.z)
+		if _from_sights(foot) < 3.0 * t.basis.x.length():
+			return true
+		for pool: Array in pools:
+			for leaf: Array in crowns[kind]:
+				var at: Vector3 = t * leaf[0]
+				# A little overlap is fine: ragged edges to the gap.
+				if Vector2(at.x - pool[0].x, at.z - pool[0].z).length() < leaf[1] * t.basis.x.length() * 0.45 + pool[1] * 0.35:
+					return true
+		return false
+	for kind in spots.size():
+		spots[kind] = spots[kind].filter(func(t: Transform3D) -> bool: return not over.call(t, kind))
+	_felled = giants.filter(func(g: Array) -> bool: return over.call(g[0], g[1]))
+	giants = giants.filter(func(g: Array) -> bool: return not over.call(g[0], g[1]))
+
+
+func _from_sights(at: Vector2) -> float:
+	var far := 1e9
+	for line: Array in _sights:
+		far = minf(far, at.distance_to(Geometry2D.get_closest_point_to_segment(at, line[0], line[1])))
+	return far
+
+
+## The light itself: a lamp up over each pool, and a shaft below each gap. They all lean about the way
+## the sun does, none quite like the next.
+func _light_pools() -> void:
+	const UP := 11.0
+	var paint := ShaderMaterial.new()
+	paint.shader = preload("res://shaders/shaft.gdshader")
+	var dice := RandomNumberGenerator.new()
+	dice.seed = 23
+	for pool: Array in pools:
+		var at: Vector3 = pool[0]
+		var wide: float = pool[1]
+		var lean := Basis(Vector3.UP, deg_to_rad(38.0 + dice.randf_range(-35.0, 35.0))) * Basis(Vector3.RIGHT, deg_to_rad(dice.randf_range(5.0, 21.0)))
+		var angle := atan(wide / UP) * 1.25
+		var lamp := SpotLight3D.new()
+		lamp.basis = lean * Basis(Vector3.RIGHT, -PI / 2.0)
+		lamp.position = at + lean.y * UP
+		lamp.light_color = Color(0.86, 0.90, 0.78)
+		lamp.light_energy = dice.randf_range(4.6, 6.4)
+		lamp.light_projector = _leafy_gap(pools.find(pool), pool[2], UP * tan(angle))
+		lamp.spot_range = 17.0
+		lamp.spot_attenuation = 0.0
+		lamp.spot_angle = rad_to_deg(angle)
+		lamp.spot_angle_attenuation = 0.8
+		lamp.shadow_enabled = true
+		lamp.distance_fade_enabled = true
+		lamp.distance_fade_begin = 95.0
+		lamp.distance_fade_length = 20.0
+		lamp.distance_fade_shadow = 32.0
+		add_child(lamp)
+		for gap: Array in pool[2]:
+			var tall := dice.randf_range(17.0, 26.0)
+			var cone := CylinderMesh.new()
+			cone.top_radius = dice.randf_range(0.35, 0.7)
+			cone.bottom_radius = 1.0
+			cone.height = tall
+			cone.radial_segments = 24
+			cone.rings = 1
+			cone.cap_top = false
+			cone.cap_bottom = false
+			var shaft := MeshInstance3D.new()
+			shaft.mesh = cone
+			shaft.material_override = paint
+			shaft.basis = lean * Basis.from_scale(Vector3(gap[1].x, 1.0, gap[1].y))
+			shaft.position = at + lean * Vector3(gap[0].x, tall * 0.5 - 0.5, gap[0].y)
+			shaft.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			shaft.visibility_range_end = 120.0
+			shaft.set_instance_shader_parameter("bright", gap[2])
+			shaft.set_instance_shader_parameter("own", dice.randf() * 40.0)
+			add_child(shaft)
+
+
+## The shape of the holes in the leaves: ragged all round, with stray flecks at their edges.
+## `reach`: how far from the middle the edge of the picture falls on the ground.
+func _leafy_gap(seed_: int, gaps: Array, reach: float) -> ImageTexture:
+	const SIZE := 256
+	var noise := FastNoiseLite.new()
+	noise.seed = 40 + seed_
+	noise.frequency = 0.0175
+	noise.fractal_octaves = 4
+	noise.fractal_gain = 0.6
+	var img := Image.create(SIZE, SIZE, false, Image.FORMAT_RGB8)
+	for y in SIZE:
+		for x in SIZE:
+			var on := (Vector2(x + 0.5, y + 0.5) / SIZE * 2.0 - Vector2.ONE) * reach
+			var light := 0.0
+			for gap: Array in gaps:
+				var size: Vector2 = gap[1]
+				var off: Vector2 = on - gap[0]
+				var there: float = (0.95 - (off / size).length()) * minf(size.x / reach, 0.8) + noise.get_noise_2d(x, y) * 0.55
+				light = maxf(light, smoothstep(0.0, 0.015, there) * (0.45 + 0.55 * smoothstep(0.12, 0.135, there)) * minf(gap[2], 1.0))
+			light *= smoothstep(1.0, 0.92, on.length() / reach)
+			img.set_pixel(x, y, Color(light, light, light))
+	return ImageTexture.create_from_image(img)
+
+
+## Where the bear lives: deep in the dark, far from any trail, with room between the trunks to turn round,
+## and a gap through them to a pool of light from which its eyes show.
+func _choose_den() -> void:
+	const ABOUT := Vector2(-285, 108)
+	var best := -INF
+	for k in 169:
+		var at := ABOUT + Vector2(k % 13 - 6, k / 13 - 6) * 5.0
+		var p := Vector3(at.x, height_at(at.x, at.y), at.y)
+		if darkness_at(p.x, p.z) < 0.97 or _broad_slope(p.x, p.z) < 0.85:
+			continue
+		var room := 9.0
+		var near: Array = []
+		for g: Array in giants:
+			var trunk := Vector2(g[0].origin.x, g[0].origin.z)
+			if trunk.distance_squared_to(at) < 2500.0:
+				near.append(trunk)
+				room = minf(room, trunk.distance_to(at))
+		for pool: Array in pools:
+			var lit: Vector3 = pool[0]
+			var far := Vector2(lit.x, lit.z).distance_to(at)
+			if far - pool[1] < 14.0:
+				room = -INF
+				break
+			if far > 42.0:
+				continue
+			var gap := 5.0
+			for trunk: Vector2 in near:
+				gap = minf(gap, trunk.distance_to(Geometry2D.get_closest_point_to_segment(trunk, at, Vector2(lit.x, lit.z))))
+			# The ground must not hide it either.
+			var clear := 2.0
+			for n in range(1, 10):
+				var q := lit.lerp(p, n / 10.0)
+				clear = minf(clear, q.y + lerpf(1.6, 1.9, n / 10.0) - height_at(q.x, q.z))
+			var good := minf(room, 7.0) + minf(gap, 3.5) * 2.5 + minf(clear, 1.0) * 6.0
+			if good > best:
+				best = good
+				den = p
+				den_view = lit
+	_sights.append([Vector2(den.x, den.z), Vector2(den_view.x, den_view.z)])
+
+
+## Nothing tall grows where the bear has trodden, nor in the gap through which it watches.
+func _near_den(at: Vector3) -> bool:
+	var here := Vector2(at.x, at.z)
+	var home := Vector2(den.x, den.z)
+	return here.distance_to(home) < 11.0 or here.distance_to(Geometry2D.get_closest_point_to_segment(here, home, Vector2(den_view.x, den_view.z))) < 2.5
 
 
 ## True for a spot nobody can walk away from: the water, the bottom of the caves, or inside rock.
@@ -1794,6 +2150,17 @@ func _far_ground(hole: Rect2, area: Rect2, step: float) -> void:
 				continue
 			# Tuck under the finer ground where the two overlap.
 			pts.append(Vector3(at.x, base_height(at.x, at.y) - (step * 0.8 if hole.has_point(at) else 0.0), at.y))
+	var colors := PackedColorArray()
+	var normals := PackedVector3Array()
+	var snowy := PackedFloat32Array()
+	for r in rows:
+		for c in cols:
+			var n := Vector3(pts[r * cols + maxi(c - 1, 0)].y - pts[r * cols + mini(c + 1, cols - 1)].y, step * 2.0,
+				pts[maxi(r - 1, 0) * cols + c].y - pts[mini(r + 1, rows - 1) * cols + c].y).normalized()
+			var cover := _ground_cover(pts[r * cols + c], n, n.y)
+			colors.append(Color(cover[0], cover[1], cover[2], 0.0))
+			normals.append(n)
+			snowy.append(cover[3])
 	for r in rows - 1:
 		for c in cols - 1:
 			var i := r * cols + c
@@ -1804,9 +2171,14 @@ func _far_ground(hole: Rect2, area: Rect2, step: float) -> void:
 			if inner.has_point(Vector2(a.x, a.z)) and inner.has_point(Vector2(e.x, e.z)):
 				continue
 			for tri in ([[a, b, d], [b, e, d]] if (r + c) % 2 == 0 else [[a, b, e], [a, e, d]]):
-				var mid: Vector3 = (tri[0] + tri[1] + tri[2]) / 3.0
 				var n: Vector3 = (tri[0] - tri[2]).cross(tri[0] - tri[1]).normalized()
 				n = n if n.y > 0.0 else -n
-				far.add(tri[0], tri[1], tri[2], Vector3.UP, _ground_color(mid, n, n.y))
-	var mi := far.commit(self, _vertex_mat)
+				far.add(tri[0], tri[1], tri[2], Vector3.UP, Color.WHITE)
+				for k in range(far.verts.size() - 3, far.verts.size()):
+					var v := far.verts[k]
+					var j := roundi((v.z - area.position.y) / step) * cols + roundi((v.x - area.position.x) / step)
+					far.colors[k] = colors[j]
+					far.uvs.append(Vector2(snowy[j], 0.0))
+					far.normals[k] = normals[j].lerp(n, 0.5).normalized()
+	var mi := far.commit(self, _ground_mat)
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF

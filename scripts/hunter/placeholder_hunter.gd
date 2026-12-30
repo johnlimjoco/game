@@ -10,6 +10,8 @@ const Moves = preload("res://scripts/hunter/sword_moves.gd")
 const Stagger = preload("res://scripts/combat/stagger.gd")
 const Stepper = preload("res://scripts/core/stepper.gd")
 const HunterModel = preload("res://scripts/hunter/hunter_model.gd")
+const Motion = preload("res://scripts/hunter/motion.gd")
+const Gait = preload("res://scripts/hunter/gait.gd")
 
 const LEATHER := Color(0.29, 0.22, 0.165)
 const LEATHER_DARK := Color(0.20, 0.155, 0.125)
@@ -26,12 +28,12 @@ const TRAIL_SUBDIV := 5
 ## Reference walking pace for the animation; the stick scales speed between 0 and run_speed.
 @export var walk_speed := 3.2
 @export var run_speed := 6.5
-## m/s² when speeding up or turning, and when stopping: high values feel snappy and planted.
-@export var acceleration := 55.0
-@export var deceleration := 75.0
+## m/s² when speeding up or turning, and when stopping: low enough to see the weight shift, high enough to stay planted.
+@export var acceleration := 40.0
+@export var deceleration := 46.0
 ## Fraction of ground control kept in the air.
 @export var air_control := 0.35
-@export var turn_speed := 20.0
+@export var turn_speed := 13.0
 @export var gravity := 30.0
 ## Falling is faster than rising, so jumps feel weighty instead of floaty.
 @export var fall_gravity_scale := 1.7
@@ -50,7 +52,7 @@ const TRAIL_SUBDIV := 5
 @export var running_attack_speed := 0.75
 ## ...but only after running this many meters without stopping, swinging or rolling, so that
 ## attacking while holding forward gives the combo.
-@export var running_attack_run_up := 1.35
+@export var running_attack_run_up := 1.08
 ## The running attack also needs the camera to face within this many degrees of the way the
 ## hunter is running. Running diagonally is exactly 45, hence the little slack.
 @export var running_attack_angle := 45.0
@@ -127,6 +129,7 @@ static var outfit := "ranger"
 var _legs: Array[Node3D] = []  # Hip pivots.
 var _knees: Array[Node3D] = []
 var _ankles: Array[Node3D] = []
+var _chest: Node3D  # The waist: everything from the ribs up turns on it.
 var _head: Node3D  # Neck pivot.
 var _arms: Array[Node3D] = []  # Shoulder pivots.
 var _elbows: Array[Node3D] = []
@@ -139,9 +142,22 @@ var _coyote := 0.0  # Seconds since leaving the ground during which a jump still
 var _roll_left := 0.0  # > 0 while rolling.
 var _roll_dir := Vector3.FORWARD
 var _step_offset := 0.0  # Visual offset that eases out after stepping up a ledge.
-var _land := 0.0  # 1 right after landing, fading to 0: drives the landing crouch.
 var _was_grounded := true
+var _falling := 0.0
 var _lean := 0.0
+var _joints: Array[Node3D] = []
+var _held_joints: Array[Transform3D] = []  # The joints when a roll or a fall began, to ease out of.
+var _ease := 1.0
+# The body as numbers (see motion.gd): what it's in, what it's going for, and what's left of the way.
+var _gait := Gait.new()
+var _pose := Motion.blank()
+var _pose_speed := Motion.blank()
+var _goal := Motion.blank()
+var _slack := Motion.blank()
+var _slack_speed := Motion.blank()
+var _doing := ""
+var _alert := 0.0  # 1 on guard, 0 at ease.
+var _moves: Dictionary = Moves.MOVES
 var _stance := 1.0  # Blend weight of the standing guard over the run cycle.
 # Attacks.
 var _attack := ""  # Name of the move playing, or "" when not attacking.
@@ -157,7 +173,13 @@ var _attack_pose := {}  # Last sampled attack pose, held while blending out.
 var _drawn := 0.0  # Seconds left before the sword is sheathed.
 var _drawn_w := 0.0
 var _sword: Node3D  # Blade in the right hand.
-var _sheathed_hilt: Node3D  # Hilt showing above the scabbard when sheathed.
+var _point_at := BLADE_TOP - BLADE_LENGTH + 0.01  # The point of it, along its own Y.
+var _reach := SWORD_REACH
+var _weight_felt := 0.05  # Seconds a swing hangs on what it hits.
+var stowed: Array = []  # [guard, point] of a blade on the back, in body space at rest, that holds the cloak down. Empty without one.
+var _sheathed_hilt: Node3D  # The sword on the back.
+var _out := 0.0  # 0 with the sword on the back, 1 in the hand.
+var _blade: Node3D  # The sword inside the hand, that comes there from the back.
 var _trail: MeshInstance3D
 var _trail_mesh: ImmediateMesh
 var _struck: Array[Node] = []  # Enemies already hit by the current swing.
@@ -172,9 +194,6 @@ var _fall := 0.0
 var _flash := 0.0
 var _trail_points: Array = []  # [base, tip] world positions, newest last.
 
-## Leg-cycle radians per meter travelled, tuned so planted feet don't slide.
-const STRIDE_RATE := 2.5
-
 # Standing guard: knees bent, left foot forward, shoulders turned, eyes ahead.
 const THIGH := 0.335
 const SHIN := 0.343  # Knee to ankle.
@@ -184,16 +203,17 @@ const UPPER_ARM := 0.223
 const FOREARM := 0.216
 const SHOULDER := Vector3(0.191, 1.126, 0.008)
 const NECK := Vector3(0, 1.247, 0)
+const WAIST := Vector3(0, 0.88, 0)
 ## The middle of the closed right fist, from the wrist.
+const BACK_GRIP := Vector3(0.20, 1.335, 0.215)
+const BACK_WAY := Vector3(-0.394, -0.918, 0.046)  # Which way the blade runs down it.
+const REACH_BACK := {"sx": 2.75, "sy": 0.0, "sz": 0.25, "el": 2.0, "wx": 0.6, "wz": 0.0}
 const FIST := Vector3(-0.027, -0.095, 0.0)
 const MOST_WRIST := 1.25
 ## The poses were drawn for a hunter with shorter legs. Points of that frame and of this one,
 ## [height, thickness], for keeping whichever is lowest just as far off the ground.
 const DRAWN_FOR := {"hip": 0.62, "thigh": 0.3, "shin": 0.21, "sole": 0.11, "trunk": [[0.62, 0.13], [1.0, 0.14], [1.32, 0.2]]}
 const FRAME := {"hip": HIP_HEIGHT, "thigh": THIGH, "shin": SHIN, "sole": ANKLE_HEIGHT, "trunk": [[0.755, 0.12], [1.126, 0.13], [1.40, 0.17]]}
-const GUARD_CROUCH := 0.10
-const GUARD_FEET := [0.23, -0.19]  # How far forward each foot stands (left, right).
-const GUARD_SPREAD := 0.14
 const GUARD_TWIST := -0.38
 const GUARD_LEAN := -0.13
 ## The sword stays out while an enemy is this close.
@@ -224,18 +244,19 @@ func _ready() -> void:
 func _build_model() -> void:
 	_body = Node3D.new()
 	add_child(_body)
+	_chest = _pivot(_body, WAIST)
 	for side in [-1.0, 1.0]:
 		var hip := _pivot(_body, Vector3(side * 0.081, HIP_HEIGHT, 0))
 		var knee := _pivot(hip, Vector3(0, -THIGH, 0))
 		_legs.append(hip)
 		_knees.append(knee)
 		_ankles.append(_pivot(knee, Vector3(0, -SHIN, 0)))
-		var shoulder := _pivot(_body, Vector3(side * SHOULDER.x, SHOULDER.y, SHOULDER.z))
+		var shoulder := _pivot(_chest, Vector3(side * SHOULDER.x, SHOULDER.y, SHOULDER.z) - WAIST)
 		var elbow := _pivot(shoulder, Vector3(0, -UPPER_ARM, 0))
 		_arms.append(shoulder)
 		_elbows.append(elbow)
 		_wrists.append(_pivot(elbow, Vector3(0, -FOREARM, 0)))
-	_head = _pivot(_body, NECK)
+	_head = _pivot(_chest, NECK - WAIST)
 	_dress()
 	_build_weapon()
 	# Swing trail: a fading ribbon in world space behind the blade.
@@ -263,11 +284,14 @@ static func _pivot(parent: Node3D, at: Vector3) -> Node3D:
 ## Put on whatever the outfit is, over the same joints.
 func _dress() -> void:
 	var held := []
-	var joints: Array[Node3D] = [_body, _head, _legs[0], _legs[1], _knees[0], _knees[1], _ankles[0], _ankles[1], _arms[0], _arms[1], _elbows[0], _elbows[1], _wrists[0], _wrists[1]]
+	var joints: Array[Node3D] = [_body, _head, _legs[0], _legs[1], _knees[0], _knees[1], _ankles[0], _ankles[1], _arms[0], _arms[1], _elbows[0], _elbows[1], _wrists[0], _wrists[1], _chest]
+	_joints = joints
 	# The model is fitted to the joints at rest.
 	for joint in joints:
 		held.append(joint.transform)
 		joint.basis = Basis.IDENTITY
+	for i in 2:
+		_arms[i].position = Vector3((2.0 * i - 1.0) * SHOULDER.x, SHOULDER.y, SHOULDER.z) - WAIST
 	if _look:
 		_look.free()
 	_look = HunterModel.new()
@@ -286,11 +310,25 @@ func _hold_weapon() -> void:
 		turn = Quaternion.IDENTITY.slerp(turn, minf(1.0, MOST_WRIST / maxf(turn.get_angle(), 0.01)))
 	_wrists[1].quaternion = turn
 	_sword.position = _wrists[1].position + turn * FIST
+	if not _blade or not _sword.visible:
+		return
+	_blade.transform = Transform3D.IDENTITY
+	if _out < 1.0:
+		# Over the shoulder on its way from the back to the hand, or home again.
+		var back := _within(_chest) * on_back()
+		var hand := _within(_sword)
+		var u := smoothstep(0.25, 1.0, _out)
+		var over := Basis.looking_at(-_chest.basis.z + Vector3(0.3, 0.8, 1.6), Vector3.RIGHT) * Basis(Vector3.RIGHT, PI * 0.5)
+		var first := back.basis.get_rotation_quaternion().slerp(over.get_rotation_quaternion(), u)
+		var last := over.get_rotation_quaternion().slerp(hand.basis.get_rotation_quaternion(), u)
+		var at := back.origin.lerp(hand.origin, smoothstep(0.25, 0.55, _out))
+		_blade.transform = hand.affine_inverse() * Transform3D(Basis(first.slerp(last, u)).scaled(Vector3.ONE * 0.8), at)
 
 
 ## Move the body up or down so that its lowest point is as far off the ground as the pose meant.
 func _settle() -> void:
-	var share := 1.0 - _stance * (1.0 - _attack_w)  # The guard plants the feet by itself.
+	# Feet placed by the gait are on the ground already.
+	var share := 1.0 if is_rolling() or _stagger > 0.0 or _dead else _attack_w
 	_body.position.y += (_lowest(DRAWN_FOR) - _lowest(FRAME)) * share
 
 
@@ -306,26 +344,37 @@ func _lowest(frame: Dictionary) -> float:
 
 
 func _build_weapon() -> void:
-	# Sword at the left hip, hilt forward.
-	var sword := Node3D.new()
-	sword.position = Vector3(-0.20, 0.82, 0.0)
-	sword.rotation_degrees = Vector3(-49, 0, -6)  # Laid well back, or its end drags on the ground.
-	sword.scale = Vector3.ONE * 0.8
-	_body.add_child(sword)
-	Art.soft(sword, Vector3(0.11, BLADE_LENGTH - 0.03, 0.05), Vector3(0, -0.04 - (BLADE_LENGTH - 0.03) * 0.5, 0), LEATHER_DARK)
-	Art.soft(sword, Vector3(0.1, 0.06, 0.06), Vector3(0, -BLADE_LENGTH + 0.01, 0), METAL)
+	# On the back, hilt over the right shoulder.
 	_sheathed_hilt = Node3D.new()
-	sword.add_child(_sheathed_hilt)
-	Art.soft(_sheathed_hilt, Vector3(0.26, 0.05, 0.06), Vector3(0, 0.0, 0), BRASS)
-	Art.soft(_sheathed_hilt, Vector3(0.035, 0.16, 0.035), Vector3(0, 0.1, 0), LEATHER)
-	Art.soft(_sheathed_hilt, Vector3(0.05, 0.045, 0.05), Vector3(0, 0.2, 0), BRASS)
+	_chest.add_child(_sheathed_hilt)
+	_sheathed_hilt.transform = on_back().scaled_local(Vector3.ONE * 0.8)
+	make_blade(_sheathed_hilt, weapon)
+	stowed = _along_back(BLADE_LENGTH * 0.8 + 0.08)
 	# The same sword drawn, in the right hand. The blade runs along -Y (continuing
 	# the forearm); the wrist rotation angles it.
 	_sword = Node3D.new()
 	_sword.scale = Vector3.ONE * 0.8
 	_elbows[1].add_child(_sword)
-	make_blade(_sword, weapon)
+	_blade = Node3D.new()
+	_sword.add_child(_blade)
+	make_blade(_blade, weapon)
 	_sword.visible = false
+
+
+## Where a sword's grip is when it's on the back, from the chest: flat over the cloak, hilt above the
+## right shoulder and point toward the left heel.
+static func on_back() -> Transform3D:
+	var edge := Vector3(BACK_WAY.y, -BACK_WAY.x, 0).normalized()
+	return Transform3D(Basis(edge, -BACK_WAY, edge.cross(-BACK_WAY)).orthonormalized(), BACK_GRIP - WAIST)
+
+
+static func _along_back(long: float) -> Array:
+	return [BACK_GRIP + BACK_WAY * 0.10, BACK_GRIP + BACK_WAY * long]
+
+
+## Whether the cloak has a blade lying on it.
+func is_stowed() -> bool:
+	return _out <= 0.0 and not stowed.is_empty()
 
 
 ## The drawn sword, also used where it lies on the ground or shows in the inventory.
@@ -417,15 +466,15 @@ func _start_skill() -> void:
 	_skill_buffer = 0.0
 	if skill_wait > 0.0:
 		return
-	var due: String = Moves.MOVES[_attack].next if is_attacking() else (_combo_next if _combo_window > 0.0 else "")
-	_after_skill = due if due != "" else Moves.MOVES[skill].next
+	var due: String = _moves[_attack].next if is_attacking() else (_combo_next if _combo_window > 0.0 else "")
+	_after_skill = due if due != "" else _moves[skill].next
 	_start_attack(skill)
 	if _attack == skill:
 		skill_wait = skill_time
 
 
 func _start_attack(name: String) -> void:
-	if not _spend(Moves.MOVES[name].cost):
+	if not _spend(_moves[name].cost):
 		_attack_buffer = 0.0
 		return
 	_attack = name
@@ -434,7 +483,7 @@ func _start_attack(name: String) -> void:
 	_struck.clear()
 	_drawn = sheathe_delay
 	_attack_dir = _aim  # Set for the whole swing; the body whips round to it during the wind-up.
-	var move: Dictionary = Moves.MOVES[name]
+	var move: Dictionary = _moves[name]
 	if move.has("hop") and is_on_floor():
 		velocity.y = move.hop
 		floor_snap_length = 0.0
@@ -444,8 +493,8 @@ func _start_attack(name: String) -> void:
 func _strike_enemies() -> void:
 	if not attack_active:
 		return
-	var move: Dictionary = Moves.MOVES[_attack]
-	var reach: float = move.get("reach", SWORD_REACH)
+	var move: Dictionary = _moves[_attack]
+	var reach: float = move.get("reach", _reach)
 	for enemy: Node3D in get_tree().get_nodes_in_group("enemies"):
 		if enemy in _struck or not enemy.is_alive():
 			continue
@@ -461,11 +510,16 @@ func _strike_enemies() -> void:
 		if move.has("reach") and not _clear_to(enemy):
 			continue
 		_struck.append(enemy)
-		_hit_stop = 0.05
+		_hit_stop = _weight_felt
+		_on_strike(enemy)
 		var damage: int = move.get("damage", 1)
 		var stagger: float = move.get("poise", Stagger.damage(weapon_weight, move.active[0] * move.dur, move.get("stagger", 1.0)))
 		var broke: bool = enemy.take_hit(global_position, damage, move.get("force", 4.0), stagger)
 		get_tree().call_group("damage_numbers", "pop", enemy.hit_spot(global_position), damage, broke)
+
+
+func _on_strike(_enemy: Node3D) -> void:
+	pass
 
 
 ## Nothing solid in between, for cuts that go further than the blade.
@@ -555,9 +609,10 @@ func _update_attack(delta: float) -> void:
 			_hit_stop -= delta
 			return
 		_attack_t += delta
-		var move: Dictionary = Moves.MOVES[_attack]
+		var move: Dictionary = _moves[_attack]
 		var k: float = _attack_t / move.dur
 		attack_active = k >= move.active[0] and k <= move.active[1]
+		_steer_attack(move, k, delta)
 		if _skill_buffer > 0.0 and k >= move.cancel and _attack != skill:
 			_start_skill()
 			return
@@ -590,16 +645,21 @@ func _update_attack(delta: float) -> void:
 			_start_attack("slash1")
 
 
+## Slow weapons can still be turned while they are being raised.
+func _steer_attack(_move: Dictionary, _k: float, _delta: float) -> void:
+	pass
+
+
 ## Whether a roll may cut off the attack under way.
 func _may_roll() -> bool:
-	return not is_attacking() or _attack_t / Moves.MOVES[_attack].dur > minf(Moves.MOVES[_attack].cancel, 0.9)
+	return not is_attacking() or _attack_t / _moves[_attack].dur > minf(_moves[_attack].cancel, 0.9)
 
 
 ## How the attack under way moves the hunter over the ground. dir: where the player steers.
 func _attack_velocity(_dir: Vector3, _delta: float) -> Vector3:
 	if _hit_stop > 0.0:
 		return Vector3.ZERO
-	var move: Dictionary = Moves.MOVES[_attack]
+	var move: Dictionary = _moves[_attack]
 	return _attack_dir * Moves.lunge_speed(move, _attack_t / move.dur)
 
 
@@ -693,6 +753,7 @@ func _physics_process(delta: float) -> void:
 		_attack = ""
 		attack_active = false
 		_roll_left = roll_time
+		_hold_joints()
 		_roll_dir = dir.normalized() if dir.length() > 0.1 else -global_basis.z
 		rotation.y = atan2(-_roll_dir.x, -_roll_dir.z)
 
@@ -759,10 +820,16 @@ func _process(delta: float) -> void:
 		_flash -= delta
 		if _flash <= 0.0:
 			Art.tint(_body, Color.TRANSPARENT)
-	if _dead:
-		_animate_death(delta)
-	elif _stagger > 0.0:
-		_animate_knockback(delta)
+	if _dead or _stagger > 0.0:
+		if _doing != "down":
+			_hold_joints()
+		_doing = "down"
+		if _dead:
+			_animate_death(delta)
+		else:
+			_animate_knockback(delta)
+		_chest.basis = _chest.basis.slerp(Basis.IDENTITY, 1.0 - exp(-14.0 * delta)).orthonormalized()
+		_ease_in(delta)
 	else:
 		_animate_locomotion(delta)
 		_animate_sword(delta)
@@ -791,7 +858,7 @@ func _animate_knockback(delta: float) -> void:
 		_legs[i].rotation = _legs[i].rotation.lerp(
 			Vector3((0.9 if i == 0 else 0.5) * thrown + (1.35 if i == 0 else 0.1) * crouch, 0, side * 0.15), e)
 		_knees[i].rotation.x = lerpf(_knees[i].rotation.x, -0.5 * thrown - (1.3 if i == 0 else 0.9) * crouch, e)
-		_ankles[i].rotation.x = 0.0
+		_ankles[i].rotation = Vector3.ZERO
 		_blend_arm(i, Vector3(1.2 * thrown + 0.4 * crouch, 0, side * (1.1 * thrown + 0.7 * crouch)), 0.35, e)
 	_sword.rotation = _sword.rotation.lerp(Vector3(-0.4, 0, 0), e)
 
@@ -809,7 +876,7 @@ func _animate_death(delta: float) -> void:
 		var side := -1.0 if i == 0 else 1.0
 		_legs[i].rotation = _legs[i].rotation.lerp(Vector3(0.9 * buckle * (1.0 - topple) + (0.25 if i == 0 else 0.0), 0, side * 0.2), e)
 		_knees[i].rotation.x = lerpf(_knees[i].rotation.x, -1.6 * buckle * (1.0 - topple) - (0.7 if i == 0 else 0.1), e)
-		_ankles[i].rotation.x = 0.0
+		_ankles[i].rotation = Vector3.ZERO
 		_blend_arm(i, Vector3(0.3, 0, side * 1.2 * topple), 0.3, e)
 	_sword.rotation = _sword.rotation.lerp(Vector3(-0.35 * topple, 0, 0), e)  # Slips from the guard.
 
@@ -822,114 +889,247 @@ func _roll_time_visual() -> float:
 
 func _animate_locomotion(delta: float) -> void:
 	_t += delta
-	var speed := Vector2(velocity.x, velocity.z).length()
-	var amount := clampf(speed / run_speed, 0.0, 1.0)
-	var pace := clampf(speed / walk_speed, 0.0, 1.0)
 	var grounded := is_on_floor()
-	var ease_fast := 1.0 - exp(-16.0 * delta)
 	_step_offset = lerpf(_step_offset, 0.0, 1.0 - exp(-18.0 * delta))
 	if grounded and not _was_grounded:
-		_land = 1.0
-	_was_grounded = grounded
-	_stance = lerpf(_stance, 1.0 - pace if grounded and not is_rolling() else 0.0, 1.0 - exp(-12.0 * delta))
+		_gait.land(_falling)
+		_gait.changed = true
+	_falling = maxf(-velocity.y, 0.0)
 	if is_rolling():
-		_stance = 0.0
-	# Parts only the guard moves; attacks take over the rest of the body themselves.
-	var guard := _stance * (1.0 - _attack_w)
-	_head.rotation = Vector3(0.06 + sin(_t * 1.3) * 0.03, -GUARD_TWIST + sin(_t * 0.7) * 0.07, 0) * guard
-	for i in 2:
-		_legs[i].rotation.z = (-1.0 if i == 0 else 1.0) * GUARD_SPREAD * guard
-		_ankles[i].rotation = Vector3.ZERO
-	_land = maxf(_land - delta * 6.0, 0.0)
-
-	if is_rolling():
-		# Dive roll: the body pitches forward around a pivot that drops from hip
-		# height to a tight ball, so the somersault rolls along the ground.
-		var t := _roll_time_visual()
-		var p := Moves.sample(Moves.ROLL, t)
-		var spin := Basis(Vector3.RIGHT, p.lean)
-		var pivot := Vector3(0, p.pivot, 0)
-		var curl := spin * Basis.from_scale(Vector3(1.0, p.squash, 1.0))
-		_body.transform = Transform3D(curl, pivot - spin * pivot + Vector3(0, p.lift + p.drop + _step_offset, 0))
-		_arms[1].rotation = Vector3(p.sx, p.sy, p.sz)
-		_elbows[1].rotation.x = p.el
-		_sword.rotation.x = p.wx
-		_arms[0].rotation = Vector3(p.lx, 0.0, p.lz)
-		_elbows[0].rotation.x = p.lel
-		_legs[0].rotation.x = p.legl
-		_legs[1].rotation.x = p.legr
-		_knees[0].rotation.x = p.kneel
-		_knees[1].rotation.x = p.kneer
-		_lean = 0.0
+		_was_grounded = grounded
+		_doing = "roll"
+		_animate_roll()
+		_ease_in(delta)
 		return
+	var drawn := get_global_transform_interpolated()
+	_alert = lerpf(_alert, 1.0 if _on_guard() else 0.0, 1.0 - exp(-5.0 * delta))
+	var goal := Motion.blank()
+	var doing := "stand"
+	if grounded:
+		_place_feet()
+		if not _was_grounded or _doing == "roll" or _doing == "down":
+			_gait.reset()
+		_gait.update(goal, _pose, drawn, velocity, _ground_under, delta)
+		_stride = _gait.phase * TAU
+		var rest: float = 1.0 - (_gait.pace if _gait.striding else 0.0)
+		goal[Motion.HY] -= lerpf(0.045, 0.09, _alert) * rest
+		goal[Motion.H_YAW] += lerpf(-0.14, GUARD_TWIST, _alert) * rest
+		goal[Motion.H_PITCH] += lerpf(-0.03, GUARD_LEAN, _alert) * rest
+		goal[Motion.C_YAW] += -0.10 * _alert * rest
+		if _gait.striding:
+			doing = "stride"
+	else:
+		_gait.reset()
+		_animate_air(goal)
+		doing = "air"
+	_was_grounded = grounded
+	doing = _shape(goal, doing, delta)
+	_blend_to(goal, doing, delta)
+	_apply_body(_pose)
+	_swing_arms(delta, grounded)
 
+
+## For weapons that move the whole body their own way: change the pose, and return a name for what
+## the hunter is doing. The body flows from one thing into the next whenever the name changes.
+func _shape(_goal: PackedFloat32Array, doing: String, _delta: float) -> String:
+	return doing
+
+
+## Where the feet stand when they come to rest.
+func _place_feet() -> void:
+	_gait.step_only = false
+	_gait.step_time = 0.27
+	_gait.stand_left = Vector3(-0.115, -0.11, 0.10).lerp(Vector3(-0.13, -0.23, 0.08), _alert)
+	_gait.stand_right = Vector3(0.125, 0.09, -0.40).lerp(Vector3(0.14, 0.19, -0.75), _alert)
+
+
+func _on_guard() -> bool:
+	return _drawn > 0.0
+
+
+## Height of the ground at a place, for the feet to stand on.
+func _ground_under(at: Vector3) -> float:
+	var from := Vector3(at.x, global_position.y + 0.65, at.z)
+	var hit := get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(from, from + Vector3(0, -1.25, 0), 1))
+	return hit.position.y if hit else global_position.y
+
+
+## One knee driven up on the way up; both legs reach for the ground on the way down.
+func _animate_air(p: PackedFloat32Array) -> void:
+	var fast := clampf(Vector2(velocity.x, velocity.z).length() / run_speed, 0.0, 1.0)
+	var reach := smoothstep(3.0, -8.0, velocity.y)
+	p[Motion.H_PITCH] = lerpf(-0.06, -0.18, fast) + reach * 0.10
+	p[Motion.C_PITCH] = lerpf(0.04, -0.20, reach)
+	p[Motion.H_YAW] = 0.10
+	p[Motion.C_YAW] = -0.22
+	Motion.put(p, Motion.LFX, Vector3(-0.09, 0.40, -0.24).lerp(Vector3(-0.10, 0.10, -0.24 * fast - 0.10), reach))
+	Motion.put(p, Motion.RFX, Vector3(0.09, 0.20, 0.34 * fast + 0.10).lerp(Vector3(0.11, 0.14, 0.16), reach))
+	p[Motion.LF_PITCH] = lerpf(-0.25, 0.12, reach)
+	p[Motion.RF_PITCH] = lerpf(-0.95, -0.40, reach)
+
+
+## Dive roll: the body pitches forward around a pivot that drops from hip
+## height to a tight ball, so the somersault rolls along the ground.
+func _animate_roll() -> void:
+	var p := Moves.sample(Moves.ROLL, _roll_time_visual())
+	var spin := Basis(Vector3.RIGHT, p.lean)
+	var pivot := Vector3(0, p.pivot, 0)
+	var curl := spin * Basis.from_scale(Vector3(1.0, p.squash, 1.0))
+	_body.transform = Transform3D(curl, pivot - spin * pivot + Vector3(0, p.lift + p.drop + _step_offset, 0))
+	# The back rounds into the ball.
+	_chest.basis = Basis(Vector3.RIGHT, -0.45 * (1.0 - p.squash) / 0.4)
+	_head.rotation = Vector3(-0.5 * (1.0 - p.squash) / 0.4, 0, 0)
+	_arms[1].rotation = Vector3(p.sx, p.sy, p.sz)
+	_elbows[1].rotation = Vector3(p.el, 0, 0)
+	_sword.rotation.x = p.wx
+	_arms[0].rotation = Vector3(p.lx, 0.0, p.lz)
+	_elbows[0].rotation = Vector3(p.lel, 0, 0)
+	for i in 2:
+		_legs[i].rotation = Vector3(p.legl if i == 0 else p.legr, 0, 0)
+		_knees[i].rotation = Vector3(p.kneel if i == 0 else p.kneer, 0, 0)
+		_ankles[i].rotation = Vector3.ZERO
+	_lean = 0.0
+
+
+## Take over smoothly from however the joints were a moment ago.
+func _hold_joints() -> void:
+	_held_joints.clear()
+	for joint in _joints:
+		_held_joints.append(joint.transform.orthonormalized())
+	_ease = 0.0
+
+
+func _ease_in(delta: float) -> void:
+	_ease += delta / 0.10
+	if _ease >= 1.0 or _held_joints.is_empty():
+		return
+	var u := smoothstep(0.0, 1.0, _ease)
+	for i in _joints.size():
+		_joints[i].transform = _held_joints[i].interpolate_with(_joints[i].transform.orthonormalized(), u)
+
+
+## Move toward a pose. When the hunter starts something else, the difference between the two poses
+## fades away, along with the speed every part was moving at, instead of being cut off.
+func _blend_to(goal: PackedFloat32Array, doing: String, delta: float) -> void:
+	delta = maxf(delta, 0.0001)
+	if _doing == "roll" or _doing == "down":
+		_read_joints()
+	if doing != _doing or (_gait.changed and is_on_floor()):
+		for i in Motion.COUNT:
+			_slack[i] = _pose[i] - goal[i]
+			_slack_speed[i] = clampf(_pose_speed[i] - (goal[i] - _goal[i]) / delta if doing == _doing else _pose_speed[i], -6.0, 6.0)
+		_gait.changed = false
+	_doing = doing
+	_goal = goal
+	for i in Motion.COUNT:
+		var quick := _quick(i)
+		# Critically damped: the slack goes as fast as it can without swinging past.
+		var push := _slack_speed[i] + quick * _slack[i]
+		var fade := exp(-quick * delta)
+		_slack[i] = (_slack[i] + push * delta) * fade
+		_slack_speed[i] = (_slack_speed[i] - quick * push * delta) * fade
+		var now := goal[i] + _slack[i]
+		_pose_speed[i] = (now - _pose[i]) / delta
+		_pose[i] = now
+
+
+## How fast each part of the body catches up with a change.
+func _quick(channel: int) -> float:
+	return 17.0 if channel >= Motion.LFX and channel <= Motion.RF_YAW else 11.0
+
+
+## The pose the joints are in, after something else has been turning them.
+func _read_joints() -> void:
+	var turned := _body.basis.orthonormalized()
+	Motion.put(_pose, Motion.HX, _body.transform * Vector3(0, HIP_HEIGHT, 0) - Vector3(0, HIP_HEIGHT, 0))
+	Motion.put(_pose, Motion.H_PITCH, turned.get_euler())
+	Motion.put(_pose, Motion.C_PITCH, _chest.basis.get_euler())
+	for i in 2:
+		var ankle := _within(_ankles[i])
+		var k: int = Motion.FEET[i]
+		var turn := ankle.basis.orthonormalized().get_euler()
+		Motion.put(_pose, k, ankle.origin - Vector3(0, ANKLE_HEIGHT, 0))
+		_pose[k + 1] = maxf(_pose[k + 1], 0.0)
+		_pose[k + 3] = clampf(turn.x, -1.2, 0.6)
+		_pose[k + 4] = clampf(turn.y, -1.0, 1.0)
+	_pose[Motion.N_PITCH] = 0.0
+	_pose[Motion.N_YAW] = 0.0
+	Motion.put(_pose, Motion.LHX, _within(_wrists[0]).origin)
+	_pose_speed.fill(0.0)
+
+
+## Where a joint is, from the hunter's own spot on the ground.
+func _within(joint: Node3D) -> Transform3D:
+	var at := Transform3D.IDENTITY
+	while joint != self:
+		at = joint.transform * at
+		joint = joint.get_parent()
+	return at
+
+
+## Set the hips, chest and head, and bend the legs so the feet are where the pose has them.
+func _apply_body(p: PackedFloat32Array) -> void:
+	var turn := Basis.from_euler(Motion.get3(p, Motion.H_PITCH))
+	var middle := Vector3(0, HIP_HEIGHT, 0)
+	var hips := middle + Motion.get3(p, Motion.HX) + Vector3(0, _step_offset, 0)
+	var ankles: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
+	var soles: Array[Basis] = [Basis.IDENTITY, Basis.IDENTITY]
+	for i in 2:
+		var k: int = Motion.FEET[i]
+		var pitch := p[k + 3]
+		var flat := Basis(Vector3.UP, p[k + 4])
+		soles[i] = flat * Basis(Vector3.RIGHT, pitch)
+		# It rolls over the ball of the foot, or back on the heel.
+		var hinge := Vector3(0, 0, -Gait.TOE if pitch < 0.0 else Gait.HEEL)
+		ankles[i] = Motion.get3(p, k) + flat * hinge + soles[i] * (Vector3(0, ANKLE_HEIGHT, 0) - hinge)
+		# Sink until a leg with its foot on the ground can reach it.
+		var hip := hips + turn * (_legs[i].position - middle)
+		var gap := Vector2(ankles[i].x - hip.x, ankles[i].z - hip.z).length()
+		var tall := sqrt(maxf(pow((THIGH + SHIN) * 0.985, 2.0) - gap * gap, 0.09))
+		hips.y -= maxf(hip.y - ankles[i].y - tall, 0.0) * _firm(i)
+	_body.transform = Transform3D(turn, hips - turn * middle)
+	_chest.basis = Basis.from_euler(Motion.get3(p, Motion.C_PITCH))
+	var upper := turn * _chest.basis
+	var look := (upper.inverse() * Basis.from_euler(Vector3(p[Motion.N_PITCH], p[Motion.N_YAW], 0))).get_rotation_quaternion()
+	_head.quaternion = Quaternion.IDENTITY.slerp(look, minf(1.0, 1.05 / maxf(look.get_angle(), 0.01)))
+	for i in 2:
+		var hip := _body.transform * _legs[i].position
+		var ahead := (soles[i] * Vector3.FORWARD).slerp(turn * Vector3.FORWARD, 0.5)
+		var knee := Motion.bend(hip, ankles[i], THIGH, SHIN, ahead)
+		var right := (ankles[i] - hip).cross(ahead)
+		var thigh := Motion.hang(knee - hip, right)
+		var shin := Motion.hang(ankles[i] - knee, right)
+		_legs[i].basis = turn.inverse() * thigh
+		_knees[i].basis = thigh.inverse() * shin
+		_ankles[i].basis = shin.inverse() * soles[i]
+
+
+## How far the hips give way for a foot that can't reach the ground.
+func _firm(i: int) -> float:
+	return 0.0 if _doing == "air" else (_gait.contact[i] * (0.35 if _gait.striding else 1.0))
+
+
+## Arms for weapons held in one hand: pumping against the legs, or up on guard.
+func _swing_arms(delta: float, grounded: bool) -> void:
+	var fast := 1.0 - exp(-16.0 * delta)
 	if not grounded:
-		# Airborne: one knee driven up, the other trailing, arms out for balance.
-		var rising := clampf(velocity.y / jump_velocity, -1.0, 1.0)
-		_legs[0].rotation.x = lerpf(_legs[0].rotation.x, 1.0, ease_fast)
-		_legs[1].rotation.x = lerpf(_legs[1].rotation.x, -0.25, ease_fast)
-		_knees[0].rotation.x = lerpf(_knees[0].rotation.x, -1.4, ease_fast)
-		_knees[1].rotation.x = lerpf(_knees[1].rotation.x, -0.9, ease_fast)
 		for i in 2:
 			var side := -1.0 if i == 0 else 1.0
-			_arms[i].rotation.x = lerpf(_arms[i].rotation.x, 0.3, ease_fast)
-			_arms[i].rotation.z = lerpf(_arms[i].rotation.z, side * 0.7, ease_fast)
-			_elbows[i].rotation.x = lerpf(_elbows[i].rotation.x, 0.6, ease_fast)
-		_lean = lerpf(_lean, -0.2 * amount, ease_fast)
-		_body.transform = Transform3D(Basis(Vector3.RIGHT, _lean), Vector3(0, _step_offset, 0))
+			_blend_arm(i, Vector3(0.3, 0, side * 0.7), 0.6, fast)
 		return
-
-	# The leg cycle advances with distance covered, so planted feet keep pace with the ground.
-	_stride += speed * delta * STRIDE_RATE
-	var s := sin(_stride)
-	var c := cos(_stride)
-	# Stride grows from a walk to a long running stride.
-	var amp := 0.5 * pace + 0.38 * amount
-	_legs[0].rotation.x = s * amp
-	_legs[1].rotation.x = -s * amp
-	# Knees: soft while planted, folding hard as each leg swings through, so the
-	# back foot kicks up behind when running.
-	var fold := 0.6 + 1.3 * amount
-	_knees[0].rotation.x = -(0.12 * pace + maxf(cos(_stride - 0.5), 0.0) * fold * pace) - 0.9 * _land
-	_knees[1].rotation.x = -(0.12 * pace + maxf(-cos(_stride - 0.5), 0.0) * fold * pace) - 0.9 * _land
-	# Arms pump against the legs with bent elbows.
+	var moving: float = _gait.pace if _gait.striding else 0.0
+	_stance = lerpf(_stance, 1.0 - moving, 1.0 - exp(-12.0 * delta))
+	# A touch behind the legs, as arms are.
+	var s := sin(_stride - TAU * 0.5 * _gait._duty() - 0.35)
 	for i in 2:
 		var side := -1.0 if i == 0 else 1.0
-		var swing := (-s if i == 0 else s) * amp * 1.1
-		_arms[i].rotation.x = lerpf(_arms[i].rotation.x, swing, ease_fast)
-		_arms[i].rotation.z = lerpf(_arms[i].rotation.z, side * 0.12 * amount, ease_fast)
-		_elbows[i].rotation.x = lerpf(_elbows[i].rotation.x, 0.15 + 1.25 * amount, ease_fast)
-	# Body: highest mid-flight when the legs are spread, lowest when a foot is
-	# under the body; a crouch on landing; strong forward lean into the run.
-	var bob := lerpf(absf(c) * 0.035 * pace, absf(s) * 0.09, amount) - 0.04 * amount
-	var breathe := sin(_t * 2.0) * 0.012 * (1.0 - pace)
-	var dip := -0.16 * _land * _land
-	_lean = lerpf(_lean, lerpf(-0.42 * amount, GUARD_LEAN, _stance), 1.0 - exp(-10.0 * delta))
-	var twist := s * 0.14 * amount
-	var rock := sin(_t * 1.3) * 0.02  # Weight shifting between the feet.
-	_body.transform = Transform3D(
-		Basis.from_euler(Vector3(_lean, twist + GUARD_TWIST * _stance, 0)),
-		Vector3(0, bob + breathe + dip - GUARD_CROUCH * _stance + _step_offset, 0))
-	_guard_legs(HIP_HEIGHT - GUARD_CROUCH + breathe + dip, rock, guard)
+		var swing: float = -side * -s * lerpf(0.42, 0.95, _gait.amount) * moving
+		_blend_arm(i, Vector3(swing - 0.15 * _gait.amount, 0, side * lerpf(0.10, 0.20, _gait.amount)), 0.25 + 1.15 * _gait.amount + swing * 0.25, fast)
 	# Free hand up in front, ready to balance or grab; sword hand low by the hip.
-	var sway := sin(_t * 2.0 - 0.6) * 0.05
-	_blend_arm(0, Vector3(0.75 + sway, 0.25, -0.25), 1.25 + sway, _stance)
-	_blend_arm(1, Vector3(0.1 - sway, 0.0, 0.42), 1.0 - sway, _stance)
-
-
-## Bend the legs so both feet stay planted in the guard, however the body moves above them.
-func _guard_legs(hip_height: float, rock: float, w: float) -> void:
-	if w < 0.01:
-		return
-	for i in 2:
-		var ahead: float = GUARD_FEET[i] + rock
-		var down := hip_height - ANKLE_HEIGHT
-		var d := clampf(Vector2(ahead, down).length(), 0.15, THIGH + SHIN - 0.002)
-		var bend := PI - acos((THIGH * THIGH + SHIN * SHIN - d * d) / (2.0 * THIGH * SHIN))
-		var hip := atan2(ahead, down) + acos((THIGH * THIGH + d * d - SHIN * SHIN) / (2.0 * THIGH * d))
-		_legs[i].rotation.x = lerpf(_legs[i].rotation.x, hip - _lean, w)
-		_knees[i].rotation.x = lerpf(_knees[i].rotation.x, -bend, w)
-		_ankles[i].rotation.x = (bend - hip) * w  # Soles flat on the ground.
+	var sway := sin(_t * 1.75 - 0.6) * 0.05
+	var up := _stance * lerpf(0.35, 1.0, _alert)
+	_blend_arm(0, Vector3(0.75 + sway, 0.25, -0.25), 1.25 + sway, up)
+	_blend_arm(1, Vector3(0.1 - sway, 0.0, 0.42), 1.0 - sway, up)
 
 
 func _blend_arm(i: int, shoulder: Vector3, elbow: float, w: float) -> void:
@@ -948,7 +1148,9 @@ func _enemy_near() -> bool:
 func _animate_sword(delta: float) -> void:
 	if not is_attacking():
 		_drawn = maxf(_drawn - delta, 0.5 if _enemy_near() else 0.0)
-	_sword.visible = _drawn > 0.0
+	# Drawn quicker in the middle of a swing.
+	_out = move_toward(_out, 1.0 if _drawn > 0.0 else 0.0, delta / (0.13 if is_attacking() else (0.36 if _drawn > 0.0 else 0.55)))
+	_sword.visible = _out > 0.0
 	_sheathed_hilt.visible = not _sword.visible
 	_drawn_w = lerpf(_drawn_w, 1.0 if _sword.visible and not is_rolling() else 0.0, 1.0 - exp(-12.0 * delta))
 	var speed := Vector2(velocity.x, velocity.z).length()
@@ -964,9 +1166,10 @@ func _animate_sword(delta: float) -> void:
 		hold.el += 1.2 * passing
 		hold.wz += 0.8 * passing
 		_apply_arm(hold, _drawn_w)
+		_apply_arm(REACH_BACK, smoothstep(0.0, 0.35, _out) * (1.0 - smoothstep(0.55, 1.0, _out)) * (1.0 - _attack_w))
 
 	if is_attacking():
-		var move: Dictionary = Moves.MOVES[_attack]
+		var move: Dictionary = _moves[_attack]
 		# Sample between physics ticks so swings stay smooth at any frame rate.
 		var t := _attack_t if _hit_stop > 0.0 else _attack_t + Engine.get_physics_interpolation_fraction() * get_physics_process_delta_time()
 		_attack_pose = Moves.sample(move, clampf(t / move.dur, 0.0, 1.0))
@@ -983,9 +1186,10 @@ func _apply_pose(p: Dictionary, w: float, legs := true) -> void:
 	_apply_arm(p, w)
 	# Body: twist uses angle blending so the finisher's full spin doesn't unwind.
 	var rot := _body.rotation
-	var body_y := lerpf(_body.position.y, p.drop + _step_offset, w)
-	var basis := Basis.from_euler(Vector3(lerpf(rot.x, p.lean, w), lerp_angle(rot.y, p.twist, w), 0.0))
-	_body.transform = Transform3D(basis, Vector3(0, body_y, 0))
+	var at := _body.position.lerp(Vector3(0, p.drop + _step_offset, 0), w)
+	_chest.basis = _chest.basis.slerp(Basis.from_euler(Vector3(p.lean * 0.35, wrapf(p.twist, -PI, PI) * 0.35, 0)), w).orthonormalized()
+	var basis := Basis.from_euler(Vector3(lerpf(rot.x, p.lean * 0.65, w), lerp_angle(rot.y, p.twist - wrapf(p.twist, -PI, PI) * 0.35, w), rot.z * (1.0 - w)))
+	_body.transform = Transform3D(basis, at)
 	_arms[0].rotation.x = lerpf(_arms[0].rotation.x, p.lx, w)
 	_arms[0].rotation.z = lerpf(_arms[0].rotation.z, p.lz, w)
 	_elbows[0].rotation.x = lerpf(_elbows[0].rotation.x, p.lel, w)
@@ -994,6 +1198,10 @@ func _apply_pose(p: Dictionary, w: float, legs := true) -> void:
 		_legs[1].rotation.x = lerpf(_legs[1].rotation.x, p.legr, w)
 		_knees[0].rotation.x = lerpf(_knees[0].rotation.x, p.kneel, w)
 		_knees[1].rotation.x = lerpf(_knees[1].rotation.x, p.kneer, w)
+		for i in 2:
+			_legs[i].rotation.y *= 1.0 - w
+			_legs[i].rotation.z *= 1.0 - w
+			_ankles[i].basis = _ankles[i].basis.slerp(Basis.IDENTITY, w)
 
 
 ## Blend the sword arm (right shoulder, elbow, wrist) toward a pose.
@@ -1012,17 +1220,17 @@ func _apply_arm(p: Dictionary, w: float) -> void:
 func _update_trail() -> void:
 	var live := false
 	if is_attacking():
-		var move: Dictionary = Moves.MOVES[_attack]
+		var move: Dictionary = _moves[_attack]
 		var k: float = _attack_t / move.dur
 		live = k >= move.active[0] - 0.1 and k <= move.active[1] + 0.05
 	if live:
 		var g := _sword.global_transform
-		var tip := g * Vector3(0, BLADE_TOP - BLADE_LENGTH + 0.01, 0)
-		if Moves.MOVES[_attack].has("reach"):
+		var tip := g * Vector3(0, _point_at, 0)
+		if _moves[_attack].has("reach"):
 			# The wind off the blade, out to as far as it cuts.
 			var mid := get_global_transform_interpolated().origin
 			var out := Vector3(tip.x - mid.x, 0.0, tip.z - mid.z).normalized()
-			var wide: float = Moves.MOVES[_attack].reach
+			var wide: float = _moves[_attack].reach
 			_trail_points.append([mid + out * 1.0 + Vector3(0, tip.y - mid.y, 0), mid + out * wide + Vector3(0, tip.y - mid.y, 0)])
 		else:
 			_trail_points.append([g * Vector3(0, -0.2, 0), tip])

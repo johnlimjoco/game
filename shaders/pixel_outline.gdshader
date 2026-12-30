@@ -10,9 +10,9 @@ uniform float depth_threshold = 0.35;
 uniform float depth_scale = 0.05;
 uniform float normal_threshold = 0.6;
 // Outlines fade out with distance so far-off shapes melt into the fog.
-uniform float fade_start = 30.0;
-uniform float fade_end = 80.0;
-uniform vec4 outline_color : source_color = vec4(0.04, 0.04, 0.08, 0.65);
+uniform float fade_start = 10.0;
+uniform float fade_end = 65.0;
+uniform vec4 outline_color : source_color = vec4(0.035, 0.035, 0.06, 0.58);
 uniform bool highlights = false;
 uniform vec4 highlight_color : source_color = vec4(1.0, 0.95, 0.85, 0.09);
 
@@ -21,6 +21,7 @@ void vertex() {
 }
 
 float linear_depth(vec2 uv, mat4 inv_proj) {
+	uv = clamp(uv, vec2(0.0005), vec2(0.9995));  // Nothing lies past the edge of the screen, or it gets inked.
 	float d = texture(depth_tex, uv).r;
 	vec4 v = inv_proj * vec4(uv * 2.0 - 1.0, d, 1.0);
 	return -v.z / v.w;

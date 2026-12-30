@@ -49,7 +49,12 @@ void vertex() {
 
 void fragment() {
 	vec4 c = texture(paint, UV);
-	leaning = (c.a - 0.5) * 1.2 - (FRONT_FACING ? 0.0 : 0.25);
+	cloth = 1.0;
+	skyward = open_to_sky((INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz);
+	// In the shade the broad folds carry the tones: dark in the valleys, light along the ridges.
+	float ridge = sin((UV.x - 0.5) * 34.2 + 1.1 * sin(UV.y * 3.0 + 1.0)) * (FRONT_FACING ? 1.0 : -1.0);
+	skyward = skyward * 0.6 + ridge * 0.42 * smoothstep(0.05, 0.55, UV.y);
+	leaning = (c.a - 0.15) * 4.0 - (FRONT_FACING ? 0.0 : 0.25);
 	ALBEDO = mix(FRONT_FACING ? c.rgb : c.rgb * 0.45, vec3(0.0), tint.a);
 	EMISSION = tint.rgb * tint.a;
 	ROUGHNESS = 1.0;

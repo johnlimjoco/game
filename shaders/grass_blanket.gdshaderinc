@@ -69,7 +69,7 @@ void fragment() {
 	const bool top = true;
 #endif
 	if (top) {
-		// The tops: flat and bright, with slits between the clumps.
+		// The tops: flat and bright, with small dark tips.
 		// Pushed outward beside anyone passing, and sliding back as it closes.
 		vec2 pushed = spot.xz;
 #ifdef CUT
@@ -78,7 +78,7 @@ void fragment() {
 		float s = texture(strokes, pushed / STROKE_TILE).r;
 		float broad = texture(gusts, spot.xz / 31.0).r;
 		shade = mix(0.16, 1.24, s) * mix(0.90, 1.10, broad) * mix(0.96, 1.12, gust_at(spot.xz));
-		hue = mix(vec3(1.05, 0.86, 0.70), vec3(1.0), s);
+		hue = mix(vec3(1.0, 0.90, 0.78), vec3(1.0), s);
 	}
 #ifdef CUT
 	else {
@@ -100,7 +100,7 @@ void fragment() {
 		bool landed = false;
 		for (int k = 0; k < LOOKS; k++) {
 			before = t;
-			t += (cut > 0.43 ? 0.6 : 0.16) * stride;
+			t += (cut > 0.43 ? 0.6 : mix(0.05, 0.24, cut / 0.43)) * stride;
 			landed = t >= whole;
 			t = min(t, whole);
 			cut = cut_here(spot.xz + ray.xz * t, blur);
@@ -117,21 +117,23 @@ void fragment() {
 			hit = spot + ray * t;
 			float level = 1.0 - t / whole;  // 1 at the tops, 0 at the roots.
 			// Stalks: streaks that run straight up and down, because they ignore the height.
-			float stalk = textureLod(strokes, hit.xz * 0.9, max(0.0, blur - 1.0)).g;
-			shade = mix(0.20, 0.72, level * level) * mix(0.65, 1.35, stalk);
-			hue = vec3(1.14, 0.84, 0.60);
+			float stalk = textureLod(strokes, hit.xz * 0.2, max(3.4, blur)).g;
+			// Two flat tones and a bright lip, with hard, ragged edges, like the cloak.
+			float lit = level + (stalk - 0.5) * 0.5;
+			shade = lit > 0.86 ? 0.62 : (lit > 0.38 ? 0.44 : 0.30);
+			hue = vec3(1.04, 0.90, 0.72);
 		} else {
 			if (!landed) {
 				discard;
 			}
 			hit = spot + ray * whole;
 			vec3 trod = TROD(hit.xz);
-			if (trod.z < 0.08) {
-				discard;  // Bare ground beside the field.
+			if (trod.z < 0.08 || cut_at(hit.xz, cover_at(hit.xz).a, 0.0, blur) > 0.0) {
+				discard;  // Bare ground beside the field, walked on or not.
 			}
 			float lying = textureLod(strokes, hit.xz / STROKE_TILE * 1.3 + 0.37, blur).g;
 			shade = mix(0.26, 0.50, lying);  // In the shade between the stalks.
-			hue = vec3(1.16, 0.88, 0.70);
+			hue = vec3(1.04, 0.92, 0.78);
 			// The standing grass throws its shadow across the floor.
 			vec2 slant = to_sun.xz / max(to_sun.y, 0.2) * height;
 			float lit = 1.0;
@@ -151,5 +153,9 @@ void fragment() {
 #endif
 	ALBEDO = c.rgb * hue * shade;
 	NORMAL = normalize((VIEW_MATRIX * vec4(n, 0.0)).xyz);
+#ifdef CUT
+	ROUGHNESS = 0.0;  // No ink along the cut: it would be a mess of specks.
+#else
 	ROUGHNESS = 1.0;
+#endif
 }

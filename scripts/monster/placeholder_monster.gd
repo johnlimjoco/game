@@ -70,12 +70,12 @@ var _head: Node3D
 var _jaw: Node3D
 var _skin := ArrayMesh.new()
 var _skin_arrays := []
-var _skin_mat: StandardMaterial3D
+var _skin_mat: ShaderMaterial
 var _spikes: Array[MeshInstance3D] = []
 var _wing_bones: Array = []  # per side: [upper arm, forearm, finger0, finger1, finger2, elbow, shoulder]
 var _legs: Array = []  # per side: [thigh, shin, ankle bone, knee joint, ankle joint, haunch]
 var _wing_mesh := ImmediateMesh.new()
-var _membrane_mat: StandardMaterial3D
+var _membrane_mat: ShaderMaterial
 
 
 func _ready() -> void:

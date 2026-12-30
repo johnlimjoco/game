@@ -108,7 +108,9 @@ func _careful(alive: Array) -> void:
 		# slash needs to be properly in reach.
 		var v := Vector3(hunter.velocity.x, 0.0, hunter.velocity.z)
 		var leaping: bool = v.length() > 5.0 and rad_to_deg(v.angle_to(to)) < hunter.running_attack_angle
-		if to.length() < (1.7 if leaping else 1.4) and not hunter.is_attacking() and threats.is_empty():
+		# Longer weapons start from further off.
+		var further: float = maxf(hunter._reach - hunter.SWORD_REACH, 0.0) * 1.2
+		if to.length() < (1.7 if leaping else 1.4) + further and not hunter.is_attacking() and threats.is_empty():
 			if hunter.skill == "whirl" and hunter.skill_wait <= 0.0 and alive.filter(func(m): return _to(m).length() < 4.0).size() >= 2:
 				hunter.request_skill()
 			else:

@@ -189,6 +189,10 @@ vec3 tone(float id,vec3 p,out vec3 sh,out vec3 hi){
  return m; }
 
 uniform vec3 lo; uniform float vox; uniform ivec3 dims; uniform int cols; uniform sampler2D points : filter_nearest;
+// Separate strokes of a flat brush, each laid on a little lighter or darker than its neighbors.
+float dabs(vec3 p){ p+=(vec3(n3(p*vec3(38.,12.,38.)),0.,n3(p*vec3(38.,12.,38.)+9.))-.5)*.035; vec3 q=p*vec3(20.,4.2,20.); q.y+=q.x*.35; vec3 c=floor(q); float near=9.,tone=0.;
+ for(int i=0;i<27;i++){ vec3 g=c+vec3(float(i%3),float((i/3)%3),float(i/9))-1.; vec3 d=g+vec3(h31(g),h31(g+17.),h31(g+31.))-q; float r=dot(d,d); if(r<near){ near=r; tone=h31(g+53.); } }
+ return tone; }
 void fragment(){
  ivec2 at=ivec2(UV*res);
  if(what==0){ ivec2 tile=at/dims.xy; int z=tile.y*cols+tile.x; ivec3 c=ivec3(at-tile*dims.xy,z); float d=z<dims.z?map(lo+vec3(c)*vox).x:1.; COLOR=vec4(max(d,0.),max(-d,0.),0.,1.); }
@@ -200,17 +204,22 @@ void fragment(){
    if(force<=0.){ for(int i=1;i<=4;i++){ float e=.022*float(i*i)*.7; ao+=(e-map(p+n*e).x)/e*.25; } ao=clamp((ao-.22)/.78,0.,1.); if(id==CLOAK) ao*=.25; // distances read short by a fifth, far more on the cloak
     float e=.012; wear=clamp((map(p-n*e).x+e)/e,0.,1.);
     for(int i=0;i<8;i++){ float a=float(i)*.7854; vec3 q=p+(ta*cos(a)+tb*sin(a))*(.0085+.004*(br-.5)); if(map(q).y!=id) ink+=.34; } ink=clamp(ink,0.,1.); }
-   float bias=-ao*.30+(br-.5)*(force>0.||id==CLOAK?.10:.20)+(big-.5)*.10; if(id==21.&&true) { bias=max(bias,0.)+.30; }
-   vec3 c=m; bool moss=!true&&(id==CLOAK||id==HOOD); if(moss) c*=vec3(.93,1.03,.95); c*=mix(vec3(1.),mix(vec3(.90,.95,1.07),vec3(1.09,1.03,.92),smoothstep(.3,.7,big)),moss?.3:1.); c*=.90+.22*br;
-   bool hard=id==LEATHER||id==BOOT||id==STEEL||id==BRASS||id==BELT||tid==GLOVE||id==PANEL||(true&&id==HAT);
-   if(hard) c=mix(c,hi*1.08,smoothstep(.10,.32,wear+(br-.5)*.35)*.65); else c=mix(c,hi,smoothstep(.25,.55,wear+(br-.5)*.4)*.30);
-   if(hard){ float sc=n3(vec3(p.x*24.+p.y*30.,p.y*12.-p.x*9.,p.z*20.)*2.6); c=mix(c,sh*.8,smoothstep(.83,.86,sc)*.8); }
-   if(id==PANEL&&!true&&p.z>0.){ float em=emblem(vec2(lp.x,lp.y-1.318)); float worn=smoothstep(.25,.5,br+.12); c=mix(c,vec3(.60,.57,.46),(1.-smoothstep(.055,.085,em))*worn*.92); c=mix(c,sh*.8,(1.-smoothstep(.02,.05,abs(em-.12)))*.35); }
-   if(tid==SKIN){ float mo=fbm(p*13.+7.); c=mix(c,sh*1.15,smoothstep(.56,.64,mo)*.38); c=mix(c,c*vec3(1.14,.93,.88),smoothstep(.52,.40,mo)*.5); c=mix(c,sh,smoothstep(.80,.84,n3(p*41.))*.45); }
-   if(id==16.||id==30.) c=mix(c,sh*1.1,smoothstep(.55,.66,fbm(p*9.+2.))*.45); if(id==WOOD) c*=.88+.20*n3(p*vec3(70.,9.,70.));
-   if(true){ c=mix(vec3(dot(c,vec3(.299,.587,.114))),c,id==21.?.80:.70); if(id==21.) c*=.86; }
-   float mud=smoothstep(.42,.02,p.y+(fbm(p*14.)-.5)*.42)*((part==3||part==4)?1.:0.); c=mix(c,vec3(.245,.215,.185),mud*.72);
+   // Like the rest of the world: one flat color for each material, a sparse second shade with a
+   // clean edge, a darker one in deep hollows, and pale worn edges on what is hard.
+   float bias=-smoothstep(.25,.75,ao)*.22+(big-.5)*.16; if(id==21.&&true) bias=.25;
+   vec3 c=m; bool hard=id==LEATHER||id==BOOT||id==STEEL||id==BRASS||id==BELT||tid==GLOVE||id==PANEL||(true&&id==HAT);
+   if(id==HAT){ float ru=smoothstep(.60,.615,fbm(p*8.+4.)); c=mix(vec3(.330,.340,.355),vec3(.400,.255,.180),ru); hi=c*1.4; }
+   if(tid==SKIN) { c=mix(vec3(dot(c,vec3(.299,.587,.114))),c,1.0)*1.32; } else if(id==21.) c*=.95; else c*=1.18;
+   if(id!=21.) c*=1.-.16*smoothstep(.565,.58,fbm(p*vec3(9.,6.,9.)+7.));
+   if(hard) c=mix(c,hi,smoothstep(.30,.34,wear+(br-.5)*.25)*.5);
+   if(id!=21.&&id!=17.) c*=1.-.26*smoothstep(.60,.63,ao+(br-.5)*.2);
+   if(id==PANEL&&!true&&p.z>0.){ float em=emblem(vec2(lp.x,lp.y-1.318)); c=mix(c,vec3(.60,.57,.46),(1.-smoothstep(.065,.085,em))*.92); }
+   float mud=smoothstep(.45,.48,smoothstep(.36,.02,p.y+(fbm(p*9.)-.5)*.30))*((part==3||part==4)?1.:0.); c=mix(c,vec3(.245,.215,.185),mud*.60);
+   // Cloaks, hoods and hats: one color, with only the raggedness of a stiff brush for the edges of the light.
+   bool cloth=!true&&(id==CLOAK||id==HOOD||id==HAT||id==30.);
+   if(cloth){ c=tid==HAT?m:vec3(.250,.290,.220); bias=-ao*.22+(dabs(p)-.5)*.25+(n3(p*vec3(120.,14.,120.))-.5)*.05; }
    if(id==VOID){ c=vec3(.050,.050,.064); ink=0.; }
    if(true&&part==2) ink=0.;
-   c=mix(c,vec3(.050,.045,.055),ink*.76);
-   COLOR=what==2?vec4(clamp(c,0.,1.),1.):vec4(vec3(clamp(bias/1.2+.5,0.,1.)),1.); } } }
+   c=mix(c,vec3(.050,.045,.055),smoothstep(.30,.36,ink)*(true?.38:.50));
+   float shown=bias/1.2+.5; if(!true){ shown=.4+.6*clamp(shown,0.,1.); if(cloth) shown=.15+.25*clamp(bias,-.55,.55); }
+   COLOR=what==2?vec4(clamp(c,0.,1.),1.):vec4(vec3(clamp(shown,0.,1.)),1.); } } }

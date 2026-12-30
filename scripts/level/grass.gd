@@ -1,22 +1,17 @@
 extends Node3D
 ## The tall grass of the open field, in two levels: a single blanket showing just the tops, and
-## the floor of the trails trodden through it, with a wall of stalks between. A few thousand
-## loose tips near the camera fray its surface. All drawn by shaders. Characters tread it down through press(), which paints a
-## small map of footsteps around the hunter; the grass stands back up by itself.
+## the floor of the trails trodden through it, with a wall of stalks between. All drawn
+## by shaders. Characters tread it down through press(), which paints a small map of footsteps around the hunter; the grass stands back up by itself.
 
 const TOPS := preload("res://shaders/grass_tops.gdshader")
 const CUT := preload("res://shaders/grass_cut.gdshader")
 const TOPS_FAR := preload("res://shaders/grass_tops_far.gdshader")
 const CUT_FAR := preload("res://shaders/grass_cut_far.gdshader")
-const BLADES := preload("res://shaders/grass_blades.gdshader")
 
 const TALL := 0.55       # Below a goblin's shoulders, so nobody attacks from out of sight.
 const NEAR := 24.0       # The fine sheet covers this far each way.
 const FINE_CELL := 0.5
 const REACH := 232.0     # And the coarse one this far.
-const SPAN := 28.0       # Square that has loose blades.
-const TUFTS := 3600
-const BLADES_EACH := 7
 const TREAD_SPAN := 40.0  # Square that remembers footsteps.
 const TREAD_SIZE := 320
 ## Grass is moved aside, not crushed: it hugs whoever passes and closes to a point behind them. Seconds it
@@ -75,19 +70,6 @@ func lay(heights: PackedFloat32Array, cols: int, rows: int, cell: float, origin:
 			var mi := MeshInstance3D.new()
 			mi.mesh = sheet[0]
 			_sheets.append(_show(mi, m))
-	var multi := MultiMesh.new()
-	multi.transform_format = MultiMesh.TRANSFORM_3D
-	multi.mesh = _tuft()
-	multi.instance_count = TUFTS
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 5
-	for i in TUFTS:
-		multi.set_instance_transform(i, Transform3D(Basis(Vector3.UP, rng.randf() * TAU), Vector3(rng.randf() * SPAN, 0, rng.randf() * SPAN)))
-	var blades := MultiMeshInstance3D.new()
-	blades.multimesh = multi
-	var bm := _material(BLADES, shared)
-	bm.set_shader_parameter("span", SPAN)
-	_show(blades, bm)
 
 
 func _material(shader: Shader, values: Dictionary) -> ShaderMaterial:
@@ -137,35 +119,8 @@ func _sheet(step: float, half: float, hole: float) -> ArrayMesh:
 	return mesh
 
 
-## A handful of blades: a sliver each, leaned and placed by the shader.
-func _tuft() -> ArrayMesh:
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 3
-	var verts := PackedVector3Array()
-	var uvs := PackedVector2Array()
-	var order := PackedInt32Array()
-	for k in BLADES_EACH:
-		var a := rng.randf() * TAU
-		var root := Vector2(cos(a), sin(a)) * sqrt(rng.randf()) * 0.34
-		var luck := rng.randf()
-		var first := verts.size()
-		for p: Vector2 in [Vector2(-1, 0), Vector2(1, 0), Vector2(0, 1)]:
-			verts.append(Vector3(root.x, p.y, root.y))
-			uvs.append(Vector2(p.x, luck))
-		for i: int in [0, 1, 2]:
-			order.append(first + i)
-	var arrays := []
-	arrays.resize(Mesh.ARRAY_MAX)
-	arrays[Mesh.ARRAY_VERTEX] = verts
-	arrays[Mesh.ARRAY_TEX_UV] = uvs
-	arrays[Mesh.ARRAY_INDEX] = order
-	var mesh := ArrayMesh.new()
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-	return mesh
-
-
-## Brush strokes for the blanket. Red is the tops: flat, with faint blades and a few dark slits
-## between clumps. Green is dense overlapping clumps, for ragged edges, stalks and the floor.
+## Brush strokes for the blanket. Red is the tops: flat, with faint blades and small dark
+## tips. Green is dense overlapping clumps, for ragged edges, stalks and the floor.
 func _strokes() -> ImageTexture:
 	const SIZE := 512
 	var rng := RandomNumberGenerator.new()
@@ -178,10 +133,10 @@ func _strokes() -> ImageTexture:
 	clumps.fill(128)
 	for k in 2600:
 		_stroke(tops, SIZE, Vector2(rng.randf(), rng.randf()) * SIZE, rng.randfn(0.0, 0.35), rng.randi_range(14, 34), rng.randf_range(1.0, 2.6), rng.randi_range(178, 240))
-	for k in 80:  # Slits come in groups.
+	for k in 260:  # The dark tips of single blades, in loose groups.
 		var at := Vector2(rng.randf(), rng.randf()) * SIZE
 		for j in rng.randi_range(2, 7):
-			_stroke(tops, SIZE, at + Vector2(rng.randfn(0.0, 16.0), rng.randfn(0.0, 16.0)), rng.randfn(0.0, 0.3), rng.randi_range(10, 30), rng.randf_range(1.5, 4.0), rng.randi_range(0, 30))
+			_stroke(tops, SIZE, at + Vector2(rng.randfn(0.0, 16.0), rng.randfn(0.0, 16.0)), rng.randfn(0.0, 0.3), rng.randi_range(5, 10), rng.randf_range(0.7, 1.3), rng.randi_range(0, 60))
 	for k in 3600:
 		_stroke(clumps, SIZE, Vector2(rng.randf(), rng.randf()) * SIZE, rng.randfn(0.0, 0.5), rng.randi_range(12, 36), rng.randf_range(1.5, 4.5), rng.randi_range(0, 255))
 	var data := PackedByteArray()

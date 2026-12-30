@@ -38,6 +38,8 @@ var attack := {}  # The attack being performed.
 
 ## Can attack from afar, so it doesn't queue behind goblins still running to get close.
 var ranged := false
+## Optional: how it stalks the hunter before a fight (haunt.gd).
+var haunt: RefCounted
 
 var _speed := 4.6
 var _circle_range := 3.6
@@ -100,6 +102,9 @@ func _ready() -> void:
 	add_child(_collision)
 	if kind.big:
 		_add_hull()
+	if kind.clambers:
+		for logs: Node in get_tree().get_nodes_in_group("logs"):
+			add_collision_exception_with(logs)
 	_model = Species.model(kind)
 	add_child(_model)
 
@@ -208,6 +213,8 @@ func revive(at: Vector3) -> void:
 	_poise = Library.monster(id).poise
 	_rest = _rng.randf_range(0.0, _rest_span[1])  # So a band doesn't all swing as one.
 	_cooldowns.clear()
+	if haunt:
+		haunt.calm()
 	visible = true
 	collision_layer = 2
 	_model.transform = Transform3D.IDENTITY
@@ -256,6 +263,8 @@ func take_hit(from: Vector3, damage: int, force: float, stagger: float) -> bool:
 	_flash = 0.09
 	Art.tint(_model, Color(1.0, 0.96, 0.85, 0.6))
 	Art.puff(get_parent(), hit_spot(from) + Vector3(0, -0.3, 0) if kind.big else global_position + Vector3(0, 0.7, 0) - away * 0.2, Color(1.0, 0.9, 0.6), 5, 0.06, 0.7)
+	if _model.has_method("jolt"):
+		_model.jolt(global_basis.inverse() * away, damage)
 	band.alert_all()
 	if health > 0 and _poise > 0.0:
 		return false  # Shrugged off: it keeps swinging, so greedy attacks get punished.
@@ -360,10 +369,18 @@ func _physics_process(delta: float) -> void:
 	if target.is_dead() and state == State.CHASE:
 		_set_state(State.IDLE)
 		home = global_position
+	if haunt:
+		haunt.think(self, delta)
 	match state:
 		State.IDLE:
-			want = _idle_walk(delta)
-			_face(want, turn)
+			if haunt and haunt.hunting:
+				want = _around_obstacles(haunt.walk(self, delta), delta)
+				_face(aim if want.length() < 2.5 else want, turn)
+			elif dist < kind.watches and not target.is_dead() and _flat(home - global_position).length() < 6.0:
+				_face(aim, turn * 0.5)  # Stock-still, only turning to follow them.
+			else:
+				want = _idle_walk(delta)
+				_face(want, turn)
 		State.CHASE:
 			if _rest <= 0.0 and not band.peaceful:
 				# Ranged kinds re-choose as the distance changes; varied ones stick with a choice
@@ -381,6 +398,8 @@ func _physics_process(delta: float) -> void:
 						_time = 0.0
 				elif kind.big and (-global_basis.z).angle_to(aim) > deg_to_rad(50.0):
 					pass  # Turn round first. Getting behind something this slow pays off.
+				elif haunt and dist > 5.0 and haunt.is_blocked(global_position, target.global_position):
+					want = haunt.way_round(global_position, target.global_position) * _speed  # No use lunging at a tree.
 				elif is_on_floor():
 					_start_attack(_plan)
 			else:
@@ -389,6 +408,8 @@ func _physics_process(delta: float) -> void:
 				var gap := clampf((dist - _circle_range) / 1.5, 0.0 if kind.big else -1.0, 1.0)
 				var sideways := Vector3(-aim.z, 0, aim.x) * _circle * (1.0 - absf(gap)) * (0.12 if kind.big else 0.45)
 				want = (aim * gap + sideways) * _speed
+			if haunt and dist > 5.0:
+				want = haunt.round_trunks(self, want)
 			want = _around_obstacles(want, delta)
 			_face(aim, turn)
 		State.ATTACK:
@@ -428,6 +449,8 @@ func _physics_process(delta: float) -> void:
 				Art.puff(get_parent(), global_position + Vector3(0, 0.4, 0), Color(0.78, 0.76, 0.82), 10, 0.2, 0.9)
 				visible = false
 				return
+	if haunt:
+		want = haunt.shun(self, want)
 	if rate != INF and band.lost.is_valid() and is_on_floor():
 		want = _mind_the_edge(want)
 	var flat := want if rate == INF else _flat(velocity).move_toward(want, rate * delta)
@@ -510,12 +533,13 @@ func _attack_step(aim: Vector3, dist: float, delta: float) -> void:
 		elif hit.has("shake"):
 			if hit.arc > 90.0:
 				_thud(global_position, hit.shake, hit.reach * 0.9)
-				ShockRing.burst(get_parent(), global_position + Vector3(0, 0.12, 0), 0.0, hit.reach, PI, Color(0.80, 0.74, 0.60, 0.8))
+				if not attack.has("bluff"):
+					ShockRing.burst(get_parent(), global_position + Vector3(0, 0.12, 0), 0.0, hit.reach, PI, Color(0.80, 0.74, 0.60, 0.8))
 			else:
 				_thud(global_position - global_basis.z * hit.reach * 0.75, hit.shake, 2.4)
 		if hit.has("sweep"):
 			ShockRing.swipe(self, 1.3, hit.reach, deg_to_rad(hit.arc), (hit.to - hit.from) / Library.FPS / _pace, hit.sweep, Color(1.0, 0.96, 0.88, 0.95))
-	if live == _landed or hit.has("thrown"):
+	if live == _landed or hit.has("thrown") or attack.has("bluff"):
 		return
 	if dist > hit.reach or absf(target.global_position.y - global_position.y) > 1.3:
 		return
@@ -624,6 +648,9 @@ func _animate(delta: float) -> void:
 	var tilt: float = s * (0.05 if kind.big else 0.1) * run
 	var weight := 1.0 - exp(-16.0 * delta)
 	_model.show_glint(Library.glint(attack, frame()) if state == State.ATTACK else 0.0)
+	if _model.has_method("animate"):
+		_model.animate(self, delta)  # Moves by itself, dying included.
+		return
 	var rest := Library.guard(id)
 	var p := rest.duplicate()
 	match state:
@@ -645,11 +672,10 @@ func _animate(delta: float) -> void:
 				weight = 1.0 - exp(-8.0 * delta)
 	_model.apply_pose(_model.carry(p), weight, hop + _step_offset, tilt)
 	if state == State.DEAD and kind.big:
-		# Timber: it teeters, then keels over, the troll on its back and the bear on its side.
+		# Timber: it teeters, then keels over, on its back.
 		var fall := pow(clampf(_time / 0.95, 0.0, 1.0), 2.5) * PI * 0.5
-		var troll := id == "troll"
-		_model.rotation = Vector3(fall * 0.97, 0, 0) if troll else Vector3(0, 0, fall)
-		_model.position = Vector3(0 if troll else 0.5, 0.75, 0) * (fall / PI * 2.0)
+		_model.rotation = Vector3(fall * 0.97, 0, 0)
+		_model.position = Vector3(0, 0.75, 0) * (fall / PI * 2.0)
 	elif state == State.DEAD:
 		# Tumble backward head over heels, around the middle of the body.
 		var spin := Basis(Vector3.RIGHT, _time * 11.0)

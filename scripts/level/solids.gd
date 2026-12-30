@@ -6,6 +6,8 @@ extends Node3D
 ## Physics layers: what stops hunters and goblins, and what also stops the camera.
 const WORLD := 1
 const CAMERA := 8
+## Marks fallen logs, which the biggest beasts climb over (their bodies are in the group "logs").
+const LOG := 32
 const BLOCK := 60.0
 
 var _bodies := {}
@@ -19,6 +21,8 @@ func _body(at: Vector3, layers: int) -> RID:
 		var body := StaticBody3D.new()
 		body.collision_layer = layers
 		body.collision_mask = 0
+		if layers & LOG:
+			body.add_to_group("logs")
 		add_child(body)
 		_bodies[key] = body.get_rid()
 	return _bodies[key]

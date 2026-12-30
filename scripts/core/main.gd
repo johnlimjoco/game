@@ -6,6 +6,7 @@ extends Node3D
 ## Esc frees the mouse (click to recapture); Esc again quits.
 ## Run with `-- --screenshot <path.png>` to save a frame and quit (add `--overhead` for that view).
 
+const Art = preload("res://scripts/core/art.gd")
 const ArenaScript = preload("res://scripts/arena/ruin_arena.gd")
 const Items = preload("res://scripts/items/items.gd")
 const Pickup = preload("res://scripts/items/pickup.gd")
@@ -23,8 +24,16 @@ const PerfOverlay = preload("res://scripts/core/perf_overlay.gd")
 ## The dragon is put away for now; set to true (or run with `-- --dragon`) to bring it back.
 const SHOW_DRAGON := false
 ## Which of WEATHERS the scene uses. Try another with `-- --weather rain`.
-const WEATHER := "clear"
+const WEATHER := "overcast"
 const WEATHERS := {
+	# The light and colors of the concept art, on a dry day.
+	"overcast": {
+		"sky_top": Color(0.27, 0.33, 0.42), "horizon": Color(0.49, 0.56, 0.63), "sky_curve": 0.35, "clouds": 1.0,
+		"ambient": Color(0.56, 0.64, 0.76), "ambient_energy": 0.36,
+		"sun": Color(0.98, 0.95, 0.88), "sun_energy": 0.80,
+		"fog": 0.88, "fog_curve": 2.6, "fog_height_density": 0.0, "rain": false,
+		"grade": {"saturation": 0.95, "grade": 0.16, "vignette": 0.3},
+	},
 	"clear": {
 		"sky_top": Color(0.13, 0.36, 0.72), "horizon": Color(0.58, 0.74, 0.88), "sky_curve": 0.22,
 		"ambient": Color(0.62, 0.72, 0.88), "ambient_energy": 0.38,
@@ -47,6 +56,11 @@ const GOBLIN_CAMPS: Array[Vector3] = [Vector3(-5.5, 0.0, 7.0), Vector3(-9.0, 0.0
 ## How close an item has to be to pick it up.
 const PICKUP_REACH := 1.8
 
+## How many rows of pixels the picture is made of: fewer is chunkier. F7 goes through them.
+const PIXEL_ROWS: Array[int] = [540, 360]
+
+static var _rows := 0  # Which of those.
+static var _inked := not ("--no-outline" in OS.get_cmdline_user_args())  # Dark outlines around things.
 static var _been_here := false  # Some scene has been played already.
 
 var _screenshot_path := ""
@@ -60,6 +74,8 @@ var _hud: Control
 var _behind_cam: Camera3D
 var _overhead_cam: Camera3D
 var _outline_materials: Array[ShaderMaterial] = []
+var _outline_passes: Array[MeshInstance3D] = []
+var _grade: ShaderMaterial
 var _highlights := false
 var _skill_ready := {}  # Physics frame at which each skill can be used again.
 var inventory: Control
@@ -74,6 +90,7 @@ func _ready() -> void:
 		# Test renders shouldn't steal focus from whatever the user is doing.
 		DisplayServer.window_set_flag(DisplayServer.WINDOW_FLAG_NO_FOCUS, true)
 
+	AudioServer.set_bus_mute(0, not DisplayServer.window_is_focused())
 	_make_world()
 
 	# Test hook: --weapon sword|whirl_sword|staff|frost_staff|none
@@ -167,6 +184,9 @@ func _take_mouse() -> void:
 
 
 func _notification(what: int) -> void:
+	# Silent while another window is in front.
+	if what == NOTIFICATION_APPLICATION_FOCUS_IN or what == NOTIFICATION_APPLICATION_FOCUS_OUT:
+		AudioServer.set_bus_mute(0, what == NOTIFICATION_APPLICATION_FOCUS_OUT)
 	if what == NOTIFICATION_APPLICATION_FOCUS_IN and _wants_mouse:
 		_wants_mouse = false
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
@@ -190,7 +210,6 @@ func _start_facing() -> float:
 
 
 func _set_up_camera() -> void:
-	_behind_cam.pitch_deg = -6.0  # Start a little level, so the dragon's head is in view.
 	_behind_cam.environment = _make_environment(8.0, 150.0, 0.55)
 
 
@@ -214,13 +233,13 @@ static func _pick_weather() -> Dictionary:
 
 func _make_environment(fog_begin: float, fog_end: float, fog_curve: float) -> Environment:
 	var env := Environment.new()
-	var sky_mat := ProceduralSkyMaterial.new()
-	sky_mat.sky_top_color = _weather.sky_top
-	sky_mat.sky_horizon_color = _weather.horizon
-	sky_mat.sky_curve = _weather.sky_curve
-	sky_mat.ground_horizon_color = _weather.horizon
-	sky_mat.ground_bottom_color = _weather.horizon
-	sky_mat.sun_angle_max = 0.0
+	var sky_mat := ShaderMaterial.new()
+	sky_mat.shader = load("res://shaders/sky.gdshader")
+	sky_mat.set_shader_parameter("top", _weather.sky_top)
+	sky_mat.set_shader_parameter("horizon", _weather.horizon)
+	sky_mat.set_shader_parameter("curve", _weather.sky_curve)
+	sky_mat.set_shader_parameter("clouds", _weather.get("clouds", 0.0))
+	sky_mat.set_shader_parameter("strokes", Art.brush())
 	var sky := Sky.new()
 	sky.sky_material = sky_mat
 	env.background_mode = Environment.BG_SKY
@@ -277,7 +296,18 @@ func _add_outline_pass(cam: Camera3D, depth_scale := 0.05) -> void:
 	mi.extra_cull_margin = 16384.0
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mi.position = Vector3(0, 0, -1)
+	# It covers the screen of whatever camera sees it, so only its own camera may.
+	mi.layers = 1 << (20 - _outline_materials.size())
+	cam.cull_mask = cam.cull_mask & ~(7 << 17) | mi.layers
+	mi.visible = _inked
+	_outline_passes.append(mi)
 	cam.add_child(mi)
+
+
+func _toggle_outline() -> void:
+	_inked = not _inked
+	for mi in _outline_passes:
+		mi.visible = _inked
 
 
 func _add_rain() -> void:
@@ -318,6 +348,18 @@ func _add_grade_pass() -> void:
 		m.set_shader_parameter(k, _weather.grade[k])
 	rect.material = m
 	layer.add_child(rect)
+	_grade = m
+	get_viewport().size_changed.connect(_set_pixels)
+	_set_pixels()
+
+
+## Draw the world at a low resolution. Text and bars are drawn over it at full sharpness.
+func _set_pixels() -> void:
+	var view := get_viewport()
+	var tall := view.get_texture().get_size().y
+	view.scaling_3d_mode = Viewport.SCALING_3D_MODE_NEAREST
+	view.scaling_3d_scale = minf((PIXEL_ROWS[_rows] + 0.05) / tall, 1.0)  # A hair over, or it rounds down a row.
+	_grade.set_shader_parameter("pixel", maxf(tall / PIXEL_ROWS[_rows], 1.0))
 
 
 ## Put something in a slot, or "" to empty it. What was there is returned, for the caller to place.
@@ -495,6 +537,11 @@ func _unhandled_input(event: InputEvent) -> void:
 			get_tree().quit()
 	if event is InputEventMouseButton and event.pressed and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_F7:
+		_rows = (_rows + 1) % PIXEL_ROWS.size()
+		_set_pixels()
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_O:
+		_toggle_outline()
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_F5:
 		next_weapon()
 	if event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_F:

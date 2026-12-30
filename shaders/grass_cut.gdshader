@@ -4,6 +4,6 @@ render_mode world_vertex_coords, diffuse_toon, specular_disabled, cull_back;
 
 #define CUT
 #define FINE
-#define LOOKS 16
+#define LOOKS 22
 #define TROD(p) trodden_at(p)
 #include "res://shaders/grass_blanket.gdshaderinc"
