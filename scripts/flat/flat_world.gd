@@ -8,58 +8,31 @@ extends "res://scripts/core/main.gd"
 const Paintings = preload("res://scripts/flat/paintings.gd")
 const Solids = preload("res://scripts/level/solids.gd")
 
-const ROWS := 240
 const REACH := 60.0
 const LAY := 128.0  # Meters the map of the grass covers.
 const LAY_CELLS := 384
-const FOV := 36.0
 const TO_SUN := Vector3(-0.62, 0.80, -0.30)
 const LOWER := 0.45  # The two heights of the grass.
 const UPPER := 0.88
-const NEAREST := 6.0
-const FURTHEST := 22.0
 
-## Dark, middle and light of everything there is.
-const PALETTES := [
-	{  # The original game's.
-		"grass": ["454f2e", "6d7a48", "8b9258"], "earth": ["55483c", "7d6a55", "988467"],
-		"leaves": ["2c3d2c", "465c3b", "69794c"], "pine": ["243630", "385140", "527050"],
-		"bush": ["33472e", "536a3e", "78884f"], "bark": ["3b2b23", "5d4232", "7f5e45"],
-		"stone": ["58606a", "85898a", "adaca1"],
-		"cloth": ["2b3d2d", "46603f", "68805a"], "body": ["2d2822", "50463a", "786a52"],
-		"speck": ["d8d2a4"], "far": ["5a6a66"],
-	},
-	{  # The drawing's.
-		"grass": ["01944d", "37ac54", "79c942"], "earth": ["7a6140", "b3935c", "d6ba7c"],
-		"leaves": ["0a6a4c", "1f9a50", "6cc344"], "pine": ["0b5a52", "16805a", "46ad5c"],
-		"bush": ["01754b", "1f9a50", "79c942"], "bark": ["454636", "615d44", "847b55"],
-		"stone": ["6b7a7a", "8fa39d", "bccabd"],
-		"cloth": ["3f7a50", "558f54", "71a65a"], "body": ["3a5849", "4f6f57", "648468"],
-		"speck": ["ffe98a"], "far": ["5aa08a"],
-	},
-]
-static var _palette := 0
+const SPECK := ["d8d2a4", "ffe98a"]  # By palette.
+const FAR := ["5a6a66", "5aa08a"]
 
 var _rough := FastNoiseLite.new()
 var _paints: Array[ShaderMaterial] = []
 var _lay: ImageTexture
 var _specks: GPUParticles3D
 var _r := RandomNumberGenerator.new()
-var _want := 0.0
-var _full := Vector2.ZERO
 var _steps := PackedVector3Array()  # Where the hunter is and just was, newest first.
 
 
 func _ready() -> void:
-	_inked = "--outline" in OS.get_cmdline_user_args()
 	if "--drawing" in OS.get_cmdline_user_args():
-		_palette = 1
+		Look.drawing = true
 	_rough.seed = 8
 	_rough.frequency = 0.11
 	_r.seed = 21
 	super()
-	_behind_cam.fov = FOV
-	_want = _behind_cam.distance
 	_color()
 	_tell_paints()
 
@@ -79,9 +52,6 @@ func _start_facing() -> float:
 
 func _set_up_camera() -> void:
 	_behind_cam.environment = _make_environment(0, 0, 0)
-	_behind_cam.distance = 12.0
-	_behind_cam.pitch_deg = -40.0
-	_behind_cam.screen_height = 0.45
 
 
 func _add_goblins() -> void:
@@ -120,28 +90,18 @@ func _make_environment(_a: float, _b: float, _c: float) -> Environment:
 
 ## Hand everything its three colors.
 func _color() -> void:
-	var p: Dictionary = PALETTES[_palette]
+	Look.apply()
 	var three := func(m: ShaderMaterial, name_: String, kind: String) -> void:
 		for i in 3:
-			var c := Color(p[kind][i]).srgb_to_linear()
+			var c := Color(Look.tones(kind)[i]).srgb_to_linear()
 			m.set_shader_parameter("%s_%s" % [name_, "abc"[i]], Vector3(c.r, c.g, c.b))
 	for m in _paints:
 		three.call(m, "tones", m.get_meta("kind"))
 		three.call(m, "earth", "earth")
-	for mi: MeshInstance3D in _hunter.find_children("*", "MeshInstance3D", true, false):
-		if mi.material_override is ShaderMaterial:
-			mi.material_override.set_shader_parameter("three", true)
-			three.call(mi.material_override, "cloth", "cloth")
-			three.call(mi.material_override, "body", "body")
-	_specks.draw_pass_1.material.albedo_color = Color(p.speck[0])
-	var shades := PackedVector3Array()  # For the outline.
-	for kind in ["grass", "earth", "leaves", "pine", "bush", "bark", "stone", "cloth", "body", "speck"]:
-		for i in 3:
-			var c := Color(p[kind][mini(i, p[kind].size() - 1)])
-			shades.append(Vector3(c.r, c.g, c.b))
-	_grade.set_shader_parameter("shades", shades)
-	_behind_cam.environment.background_color = Color(p.far[0])
-	_behind_cam.environment.fog_light_color = Color(p.far[0])
+	var which := 1 if Look.drawing else 0
+	_specks.draw_pass_1.material.albedo_color = Color(SPECK[which])
+	_behind_cam.environment.background_color = Color(FAR[which])
+	_behind_cam.environment.fog_light_color = Color(FAR[which])
 
 
 func _setup_light() -> void:
@@ -154,29 +114,6 @@ func _setup_light() -> void:
 	_sun.shadow_blur = 0.6
 	add_child(_sun)
 	_sun.look_at_from_position(TO_SUN, Vector3.ZERO)
-
-
-## The outline is only found here, and drawn by the last pass, where it can be thinner than a big pixel.
-func _add_outline_pass(cam: Camera3D, depth_scale := 0.05) -> void:
-	super(cam, depth_scale)
-	_outline_materials[-1].shader = preload("res://shaders/vivid_edges.gdshader")
-
-
-func _toggle_outline() -> void:
-	super()
-	_grade.set_shader_parameter("inked", _inked)
-
-
-## 240 rows whatever the window's size, evened out by the last pass.
-func _set_pixels() -> void:
-	var view := get_viewport()
-	var full := Vector2(DisplayServer.window_get_size())  # The texture reports double on some screens.
-	_full = full
-	view.scaling_3d_mode = Viewport.SCALING_3D_MODE_NEAREST
-	view.scaling_3d_scale = minf((ROWS + 0.05) / full.y, 1.0)
-	_grade.shader = preload("res://shaders/vivid_finish.gdshader")
-	_grade.set_shader_parameter("rows", Vector2(floorf(full.x * view.scaling_3d_scale), ROWS))
-	_grade.set_shader_parameter("inked", _inked)
 
 
 static func path_x(z: float) -> float:
@@ -247,9 +184,7 @@ func _tell_paints() -> void:
 		_steps.insert(1, at)
 		_steps.resize(10)
 	for m in _paints:
-		m.set_shader_parameter("hunter", at)
 		m.set_shader_parameter("steps_taken", _steps)
-		m.set_shader_parameter("eye", _behind_cam.global_position)
 
 
 ## Many copies of one mesh. each: [Transform3D, custom Color].
@@ -556,9 +491,6 @@ func _change_fighting() -> void:
 
 func _process(delta: float) -> void:
 	super(delta)
-	if Vector2(DisplayServer.window_get_size()) != _full:
-		_set_pixels()  # It can change a moment after the window opens.
-	_behind_cam.distance = lerpf(_behind_cam.distance, _want, 1.0 - exp(-9.0 * delta))
 	var at := _hunter.get_global_transform_interpolated().origin
 	_specks.position = Vector3(at.x, 1.6, at.z - 2.0)
 	if "--flicker" in OS.get_cmdline_user_args():
@@ -569,13 +501,8 @@ func _process(delta: float) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	super(event)
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_P:
-		_palette = (_palette + 1) % PALETTES.size()
+		Look.drawing = not Look.drawing
 		_color()
-	if event is InputEventMouseButton and event.pressed:
-		if event.button_index == MOUSE_BUTTON_WHEEL_UP:
-			_want = maxf(_want / 1.08, NEAREST)
-		if event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
-			_want = minf(_want * 1.08, FURTHEST)
 
 
 var _seen: Array[Image] = []
@@ -595,7 +522,7 @@ func _watch_flicker() -> void:
 	_seen.append(image)
 	if _frames < 110:
 		return
-	var greens: Array = PALETTES[_palette]["grass"]
+	var greens: Array = Look.tones("grass")
 	var flips := {"grass": 0, "everything else": 0}
 	var where: Image = image.duplicate()
 	for y in range(40, 240):

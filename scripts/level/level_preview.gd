@@ -48,6 +48,7 @@ func _ready() -> void:
 	_light.day = _day
 	add_child(_light)
 	_light.set_process(false)
+	Look.apply()
 	_add_outline_pass(_cam)
 	_add_grade_pass()
 	for k in 4:

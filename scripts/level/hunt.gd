@@ -91,6 +91,10 @@ func _ready() -> void:
 			_hunter.global_position = Vector3(roost.x, _level.height_at(roost.x, roost.z + 9.0) + 0.5, roost.z + 9.0)
 			_behind_cam.yaw = 0.0
 			_behind_cam.snap()
+		elif "," in args[go + 1]:  # Test hook: anywhere, by x,z, facing the dark forest.
+			var spot := Vector3(float(args[go + 1].get_slice(",", 0)), 0, float(args[go + 1].get_slice(",", 1)))
+			spot.y = _level.height_at(spot.x, spot.z)
+			_stand_at(spot, _level.den - spot)
 		else:
 			_travel(int(args[go + 1]))
 
@@ -199,7 +203,7 @@ func _add_bear() -> void:
 
 
 func _hint() -> String:
-	return "WASD run   Space jump   Shift roll   " + _fighting_hint() + "   Mouse look   1-9 travel   0 bear   F2 attack lab   F3 stats   Esc free mouse"
+	return "WASD run   Space jump   Shift roll   " + _fighting_hint() + "   Wheel zoom   O outline   F7 resolution   1-9 travel   0 bear   F2 attack lab   F3 stats   Esc free mouse"
 
 
 func _physics_process(delta: float) -> void:
@@ -300,7 +304,13 @@ func _tour(folder: String) -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	DirAccess.make_dir_recursive_absolute(folder)
 	var view := get_viewport().get_viewport_rid()
+	# Only some of them: --places "1,4,7". Fights are 10, 11, 14 and 16, the opening view 0, the dark forest 20 and 21.
+	var args := OS.get_cmdline_user_args()
+	var only := args.find("--places")
+	var places := range(0, 22) if only < 0 else Array(args[only + 1].split(",")).map(func(t: String) -> int: return int(t))
 	for k in range(1, 10):
+		if k not in places:
+			continue
 		_travel(k)
 		_hunter.health = 100
 		_hunter.test_input = Vector2(0.0, 1.0)
@@ -324,8 +334,21 @@ func _tour(folder: String) -> void:
 	_light.update()
 	for i in 40:
 		await get_tree().physics_frame
-	get_viewport().get_texture().get_image().save_png(folder + "/start.png")
+	if 0 in places:
+		get_viewport().get_texture().get_image().save_png(folder + "/start.png")
+	if 20 in places:
+		_visit_bear()
+		for i in 60:
+			await get_tree().physics_frame
+		get_viewport().get_texture().get_image().save_png(folder + "/bear.png")
+	if 21 in places:  # In the light the bear watches from the dark.
+		_stand_at(_level.den_view, _level.den - _level.den_view)
+		for i in 60:
+			await get_tree().physics_frame
+		get_viewport().get_texture().get_image().save_png(folder + "/den.png")
 	for k: int in [0, 1, 4, 6]:
+		if k + 10 not in places:
+			continue
 		var camp: Vector3 = _bands[k].camps[0]
 		var from: Vector3 = _bands[k].posts[0]
 		for line: PackedVector3Array in [_level.field_trail, _level.climb, _level.warren]:
@@ -335,7 +358,6 @@ func _tour(folder: String) -> void:
 		_hunter.revive(from + Vector3(0, 0.4, 0))
 		_bands[k].alert_all()
 		_behind_cam.yaw = atan2(from.x - camp.x, from.z - camp.z)
-		_behind_cam.pitch = deg_to_rad(-14.0)
 		_behind_cam.snap()
 		_light.update()
 		for i in 130:

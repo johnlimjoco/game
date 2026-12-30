@@ -67,11 +67,6 @@ vec3 trodden_at(vec2 p) {
 		mix(_step_at(i + ivec2(0, 1)), _step_at(i + ivec2(1, 1)), f.x), f.y);
 }
 
-// Broad waves rolling over the field, 0 to 1.
-float gust_at(vec2 p) {
-	return smoothstep(0.35, 0.75, textureLod(gusts, p / 72.0 - wind * now * 0.055, 0.0).r);
-}
-
 uniform sampler2D strokes : filter_linear_mipmap_anisotropic, repeat_enable;  // r: the tops, g: ragged clumps.
 const float STROKE_TILE = 8.0;
 
@@ -87,7 +82,7 @@ float cut_at(vec2 p, float grows, float trod, float blur) {
 	}
 	float clump = textureLod(strokes, p / STROKE_TILE, max(blur, 4.0)).g;
 	float bite = textureLod(gusts, p / 4.5, 1.5).r;  // Bigger bites out of the edge.
-	return open + clamp((clump - 0.5) * 0.55 + (bite - 0.5) * 0.55, -0.42, 0.42) - 0.5;
+	return open + clamp((clump - 0.5) * 0.10 + (bite - 0.5) * 0.45, -0.42, 0.42) - 0.5;
 }
 
 uniform vec4 dips[12];  // Small monsters, who'd vanish in full-height grass: x, z, how far around, how much.

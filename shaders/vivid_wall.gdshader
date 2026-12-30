@@ -18,7 +18,7 @@ void vertex() {
 
 void fragment() {
 	bool casting = PROJECTION_MATRIX[3][3] > 0.5;
-	bool behind = !casting && dot(eye - world_at, out_way) < 0.0;
+	bool behind = !casting && dot(look_eye - world_at, out_way) < 0.0;
 	vec2 p = world_at.xz - WIND * gust(world_at.xz, TIME) * 0.14;  // The drape swings with the wind.
 	vec2 bristle = floor(p / 0.11);  // As wide as a brush hair, so the edge is ragged and square-cut.
 	float lumps = bumps(p * 2.1) * 0.45 + bumps(bristle * 0.45 + 7.0) * 0.25 + hash(bristle) * 0.30;

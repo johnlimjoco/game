@@ -62,6 +62,7 @@ var small_trees: Array = []
 var crowns: Array = []  # Leaf masses of each kind of giant: the broad shapes, then the pine.
 ## Goblin bands: [position, label, kinds]. They grow along the way.
 var camps: Array = []
+var _flames: ShaderMaterial
 var den := Vector3.INF       # The bear's.
 ## The pools of light in the dark: [where on the ground, how wide, the gaps in the leaves above it].
 var pools: Array = []
@@ -1136,9 +1137,7 @@ func _bridge(town: Node3D, a: Vector3, b: Vector3) -> void:
 
 
 func _lantern(at: Vector3, bright: bool, size := 1.0) -> void:
-	var ball := Art.sphere(self, 0.24 * size, at, FIRE, Vector3(1, 1.3, 1), 6)
-	ball.material_override = Art.glow(FIRE, 3.0)
-	ball.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_flame(at, Vector2(0.75, 0.95) * size)
 	if bright:
 		var light := OmniLight3D.new()
 		light.light_color = Color(1.0, 0.74, 0.46)
@@ -1446,13 +1445,8 @@ func _drift(at: Vector3, dice: RandomNumberGenerator) -> int:
 
 ## Faint slanting beams where light finds a gap.
 func _build_sunbeams(ways: Array) -> void:
-	var beam := StandardMaterial3D.new()
-	beam.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	beam.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-	beam.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	beam.vertex_color_use_as_albedo = true
-	beam.cull_mode = BaseMaterial3D.CULL_DISABLED
-	beam.disable_fog = true
+	var beam := ShaderMaterial.new()
+	beam.shader = preload("res://shaders/beam.gdshader")
 	beam.render_priority = -95  # Before the gloom, which hides those behind it.
 	var down := -(Basis.from_euler(Vector3(deg_to_rad(-42.0), deg_to_rad(38.0), 0)).z)
 	var blocks := {}
@@ -2116,9 +2110,22 @@ func arena_seen_from(eye: Vector3) -> Dictionary:
 	return seen
 
 
+func _flame(at: Vector3, size: Vector2) -> void:
+	if _flames == null:
+		_flames = ShaderMaterial.new()
+		_flames.shader = preload("res://shaders/flame.gdshader")
+	var card := MeshInstance3D.new()
+	card.mesh = QuadMesh.new()
+	card.material_override = _flames
+	card.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	card.extra_cull_margin = size.y
+	card.position = at
+	card.scale = Vector3(size.x, size.y, 1.0)
+	add_child(card)
+
+
 func _campfire(at: Vector3, size: float) -> void:
-	var fire := Art.sphere(self, 0.45 * size, at + Vector3(0, 0.6 * size, 0), FIRE, Vector3(1, 1.6, 1), 6)
-	fire.material_override = Art.glow(FIRE, 3.0)
+	_flame(at + Vector3(0, 0.75 * size, 0), Vector2(1.3, 1.7) * size)
 	var light := OmniLight3D.new()
 	light.light_color = FIRE
 	light.light_energy = 2.0

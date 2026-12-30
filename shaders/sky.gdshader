@@ -10,13 +10,10 @@ uniform sampler2D strokes : filter_linear_mipmap, repeat_enable;
 
 void sky() {
 	float up = max(EYEDIR.y, 0.0);
-	vec3 c = mix(horizon, top, 1.0 - pow(1.0 - up, 1.0 / max(curve, 0.01)));
 	// Clouds drawn out sideways, flatter toward the horizon.
 	vec2 at = EYEDIR.xz / (up + 0.22);
-	float a = textureLod(strokes, at * vec2(0.10, 0.23), 1.0).r;
-	float b = textureLod(strokes, at * vec2(0.33, 0.80) + 0.4, 1.0).r;
-	float v = a * 0.7 + b * 0.3;
-	float wash = smoothstep(0.44, 0.48, v) * 0.5 + smoothstep(0.57, 0.61, v) * 0.5;
-	c *= 1.0 + (wash - 0.5) * 0.42 * clouds * smoothstep(0.0, 0.12, up);
-	COLOR = c;
+	float v = textureLod(strokes, at * vec2(0.10, 0.23), 1.0).r * 0.7 + textureLod(strokes, at * vec2(0.33, 0.80) + 0.4, 1.0).r * 0.3;
+	// Three flat tones, like everything else: pale along the horizon, then cloud and the dark between.
+	float high = 1.0 - pow(1.0 - up, 1.0 / max(curve, 0.01)) + (v - 0.5) * 1.6 * clouds;
+	COLOR = high < 0.34 ? horizon : (high < 0.72 ? mix(horizon, top, 0.45) : mix(horizon, top, 0.85));
 }

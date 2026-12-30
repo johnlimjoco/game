@@ -1,19 +1,17 @@
 extends Camera3D
 ## Over-the-shoulder camera behind the hunter, like an action-game chase cam.
 ## The mouse is captured, so moving it (or the right stick) always orbits around the hunter,
-## who stays centered side to side and low on the screen. Framed like Monster Hunter: close behind,
-## the hunter filling well over a third of the screen, feet near the bottom and head near the middle.
+## who stays in the middle of the screen, a sixth of its height, seen from well above and far back.
 
 @export var target: Node3D
 ## The hunter swings where this camera faces (the fixed overhead one can't be aimed).
 @export var aims_attacks := true
-@export var distance := 4.0
+@export var distance := 12.0
 @export var pivot_height := 0.8  # Mid-body.
 ## How far up the screen the hunter sits: 0 is the bottom edge, 1 the top.
-@export var screen_height := 0.28
+@export var screen_height := 0.45
 @export var shoulder_offset := 0.0
-## Tilted gently down.
-@export var pitch_deg := -8.0
+@export var pitch_deg := -40.0
 ## Horizontal follow is tight, so the hunter stays put on screen and the ground
 ## moves under them; vertical follow is softer, smoothing steps and jumps.
 @export var follow_speed := 25.0
@@ -39,7 +37,7 @@ func _ready() -> void:
 	physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	add_to_group("view")
 	projection = PROJECTION_PERSPECTIVE
-	fov = 55.0
+	fov = 36.0
 	near = 0.1
 	if far < 400.0 or not collides:
 		far = 400.0

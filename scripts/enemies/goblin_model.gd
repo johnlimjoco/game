@@ -12,6 +12,8 @@ const STEP_IN := 0.28
 const RUST := Color(0.23, 0.185, 0.165)
 const BANNER := Color(0.27, 0.24, 0.29)
 
+const Look = preload("res://scripts/core/look.gd")
+
 ## How far along each weapon the warning glint appears.
 const GLINT_AT := {"sword": -0.55, "mace": -0.55, "flail": -0.4, "hatchet": -0.32, "axe": -0.5, "spear": -1.2}
 
@@ -34,6 +36,17 @@ const KINDS := [
 		"horns": "mohawk", "weapon": "spear", "off": "", "wide": 1.1, "hair": Color(0.10, 0.09, 0.13),
 		"speed": 5.4, "circle": 4.6, "ranged": true, "rest": [2.6, 3.8]},
 ]
+
+## The paints each was sculpted with, and the kind of thing (in Look.KINDS) each stands for.
+const PAINTS := {
+	"bearer": [[Color(0.22, 0.23, 0.17), "moss skin"], [Color(0.17, 0.17, 0.15), "moss skin"], [Color(0.10, 0.09, 0.10), "plum"], [Color(0.16, 0.14, 0.11), "bark"]],
+	"mauler": [[Color(0.27, 0.22, 0.21), "rose skin"], [Color(0.23, 0.19, 0.17), "rose skin"], [Color(0.13, 0.12, 0.10), "body"], [Color(0.17, 0.16, 0.15), "body"]],
+	"greybeard": [[Color(0.28, 0.22, 0.16), "rust skin"], [Color(0.23, 0.19, 0.14), "rust skin"], [Color(0.15, 0.10, 0.08), "bark"], [Color(0.23, 0.11, 0.08), "red"]],
+	"sneak": [[Color(0.25, 0.25, 0.16), "olive skin"], [Color(0.14, 0.11, 0.08), "wood"], [Color(0.18, 0.16, 0.12), "wood"]],
+	"chopper": [[Color(0.19, 0.22, 0.21), "teal skin"], [Color(0.16, 0.17, 0.16), "teal skin"], [Color(0.15, 0.11, 0.08), "wood"], [Color(0.18, 0.14, 0.10), "wood"]],
+	"lancer": [[Color(0.26, 0.16, 0.15), "red"], [Color(0.21, 0.14, 0.12), "red"], [Color(0.10, 0.09, 0.10), "plum"], [Color(0.16, 0.12, 0.10), "bark"]],
+}
+const SHARED_PAINTS := [[Color(0.23, 0.22, 0.25), "steel"], [Color(0.33, 0.30, 0.24), "bone"]]
 
 var _chain: Node3D  # Flail chain, swinging from the end of the shaft.
 var _cloth: ImmediateMesh
@@ -92,6 +105,12 @@ func _part(parts: MeshLibrary, id: String, joint: Node3D) -> void:
 		_paints[kind.name] = ShaderMaterial.new()
 		_paints[kind.name].shader = preload("res://shaders/painted.gdshader")
 		_paints[kind.name].set_shader_parameter("paint", parts.get_meta("paint"))
+		var paints := PackedVector4Array()
+		for each: Array in PAINTS[kind.name] + SHARED_PAINTS:
+			paints.append(Vector4(each[0].r, each[0].g, each[0].b, Look.row(each[1])))
+		_paints[kind.name].set_shader_parameter("paint_count", paints.size())
+		paints.resize(8)
+		_paints[kind.name].set_shader_parameter("paints", paints)
 	var holder := _joint(joint, Vector3.ZERO)  # Kept out of _bake_joints, which would melt it down.
 	holder.set_meta("sculpted", true)
 	var mi := MeshInstance3D.new()

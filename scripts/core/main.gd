@@ -2,11 +2,14 @@ extends Node3D
 ## The practice arena, used by the Attack Lab and for quick tests. It also holds everything the
 ## full level (scripts/level/hunt.gd) shares: characters, camera, lighting and post-processing.
 ## WASD / left stick to run, Space / A to jump, Shift / B to dodge roll,
-## mouse / right stick to look around, F to pick up a weapon, I for the inventory, F5 to change weapon, C to switch cameras, H to toggle the white edge lines.
+## mouse / right stick to look around, F to pick up a weapon, I for the inventory, F5 to change weapon, C to switch cameras, O for outlines,
+## the mouse wheel to move the camera in and out.
 ## Esc frees the mouse (click to recapture); Esc again quits.
 ## Run with `-- --screenshot <path.png>` to save a frame and quit (add `--overhead` for that view).
 
 const Art = preload("res://scripts/core/art.gd")
+const Look = preload("res://scripts/core/look.gd")
+const Outline = preload("res://scripts/core/outline.gd")
 const ArenaScript = preload("res://scripts/arena/ruin_arena.gd")
 const Items = preload("res://scripts/items/items.gd")
 const Pickup = preload("res://scripts/items/pickup.gd")
@@ -32,21 +35,18 @@ const WEATHERS := {
 		"ambient": Color(0.56, 0.64, 0.76), "ambient_energy": 0.36,
 		"sun": Color(0.98, 0.95, 0.88), "sun_energy": 0.80,
 		"fog": 0.88, "fog_curve": 2.6, "fog_height_density": 0.0, "rain": false,
-		"grade": {"saturation": 0.95, "grade": 0.16, "vignette": 0.3},
 	},
 	"clear": {
 		"sky_top": Color(0.13, 0.36, 0.72), "horizon": Color(0.58, 0.74, 0.88), "sky_curve": 0.22,
 		"ambient": Color(0.62, 0.72, 0.88), "ambient_energy": 0.38,
 		"sun": Color(1.0, 0.94, 0.82), "sun_energy": 0.95,
 		"fog": 0.5, "fog_curve": 3.0, "fog_height_density": 0.0, "rain": false,
-		"grade": {"saturation": 1.2, "grade": 0.1, "vignette": 0.2},
 	},
 	"rain": {
 		"sky_top": Color(0.17, 0.21, 0.29), "horizon": Color(0.36, 0.42, 0.50), "sky_curve": 0.12,
 		"ambient": Color(0.50, 0.56, 0.66), "ambient_energy": 0.35,
 		"sun": Color(0.78, 0.82, 0.95), "sun_energy": 0.75,
 		"fog": 0.92, "fog_curve": 1.0, "fog_height_density": 0.04, "rain": true,
-		"grade": {},
 	},
 }
 const HUNTER_START := Vector3(-13.5, 0.6, 11.5)
@@ -56,11 +56,16 @@ const GOBLIN_CAMPS: Array[Vector3] = [Vector3(-5.5, 0.0, 7.0), Vector3(-9.0, 0.0
 ## How close an item has to be to pick it up.
 const PICKUP_REACH := 1.8
 
-## How many rows of pixels the picture is made of: fewer is chunkier. F7 goes through them.
-const PIXEL_ROWS: Array[int] = [540, 360]
+## How many rows of pixels the picture is made of.
+## F7 goes through them: 540 is what the first look had.
+const PIXEL_ROWS: Array[int] = [240, 270, 360, 540]
+## How far the mouse wheel takes the camera.
+const NEAREST := 6.0
+const FURTHEST := 22.0
 
-static var _rows := 0  # Which of those.
-static var _inked := not ("--no-outline" in OS.get_cmdline_user_args())  # Dark outlines around things.
+static var _rows := 360  # Each one exactly 3 x 3 screen pixels at 1080p.
+static var _sized := false
+static var _inked := "--outline" in OS.get_cmdline_user_args()  # Hairlines around things.
 static var _been_here := false  # Some scene has been played already.
 
 var _screenshot_path := ""
@@ -73,10 +78,10 @@ var _sun: DirectionalLight3D
 var _hud: Control
 var _behind_cam: Camera3D
 var _overhead_cam: Camera3D
-var _outline_materials: Array[ShaderMaterial] = []
-var _outline_passes: Array[MeshInstance3D] = []
+var _outline: Outline
 var _grade: ShaderMaterial
-var _highlights := false
+var _full := Vector2.ZERO
+var _zoom_to := 0.0  # Where the camera is moving in or out to.
 var _skill_ready := {}  # Physics frame at which each skill can be used again.
 var inventory: Control
 var _prompt: Label
@@ -91,6 +96,11 @@ func _ready() -> void:
 		DisplayServer.window_set_flag(DisplayServer.WINDOW_FLAG_NO_FOCUS, true)
 
 	AudioServer.set_bus_mute(0, not DisplayServer.window_is_focused())
+	_size_window()
+	Look.apply()
+	var ri := OS.get_cmdline_user_args().find("--rows")
+	if ri >= 0 and not _been_here:
+		_rows = int(OS.get_cmdline_user_args()[ri + 1])
 	_make_world()
 
 	# Test hook: --weapon sword|whirl_sword|staff|frost_staff|none
@@ -138,6 +148,7 @@ func _ready() -> void:
 	var cd := args.find("--cam-dist")
 	if cd >= 0 and cd + 1 < args.size():
 		_behind_cam.distance = float(args[cd + 1])
+	_zoom_to = _behind_cam.distance
 	_add_outline_pass(_behind_cam)
 
 	var focus := Marker3D.new()
@@ -148,10 +159,6 @@ func _ready() -> void:
 	_overhead_cam.target = focus
 	_overhead_cam.environment = _make_environment(56.0, 84.0, 1.4)
 	add_child(_overhead_cam)
-	_add_outline_pass(_overhead_cam, 0.0)  # Orthographic: depth doesn't grow with distance.
-
-	if "--no-highlights" in args:
-		_set_highlights(false)
 
 	if "--overhead" in args:
 		_overhead_cam.current = true
@@ -221,7 +228,7 @@ func _add_goblins() -> void:
 
 
 func _hint() -> String:
-	return "WASD run   Space jump   Shift roll   " + _fighting_hint() + "   Mouse look   C camera   F2 attack lab   F4 testing ground   F3 stats   Esc free mouse"
+	return "WASD run   Space jump   Shift roll   " + _fighting_hint() + "   Mouse look   Wheel zoom   O outline   F2 attack lab   F4 testing ground   F3 stats   Esc free mouse"
 
 
 static func _pick_weather() -> Dictionary:
@@ -248,7 +255,7 @@ func _make_environment(fog_begin: float, fog_end: float, fog_curve: float) -> En
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_color = _weather.ambient
 	env.ambient_light_energy = _weather.ambient_energy
-	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
 	env.fog_enabled = true
 	env.fog_mode = Environment.FOG_MODE_DEPTH
 	env.fog_light_color = _weather.horizon
@@ -258,12 +265,6 @@ func _make_environment(fog_begin: float, fog_end: float, fog_curve: float) -> En
 	env.fog_depth_curve = fog_curve * _weather.fog_curve
 	env.fog_height = 0.5
 	env.fog_height_density = _weather.fog_height_density
-	env.ssao_enabled = true
-	env.ssao_radius = 1.5
-	env.ssao_intensity = 1.6
-	env.glow_enabled = true
-	env.glow_intensity = 0.7
-	env.glow_bloom = 0.05
 	return env
 
 
@@ -278,36 +279,44 @@ func _setup_light() -> void:
 	add_child(sun)
 
 
-func _add_outline_pass(cam: Camera3D, depth_scale := 0.05) -> void:
-	var quad := QuadMesh.new()
-	quad.size = Vector2(2, 2)
-	var m := ShaderMaterial.new()
-	m.shader = load("res://shaders/pixel_outline.gdshader")
-	m.set_shader_parameter("depth_scale", depth_scale)
-	_outline_materials.append(m)
-	if depth_scale == 0.0:
-		# Orthographic: every point is ~60 units from the camera, so no distance fade.
-		m.set_shader_parameter("fade_start", 1000.0)
-		m.set_shader_parameter("fade_end", 2000.0)
-	m.render_priority = -100  # Draw before rain and other transparent effects.
-	var mi := MeshInstance3D.new()
-	mi.mesh = quad
-	mi.material_override = m
-	mi.extra_cull_margin = 16384.0
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	mi.position = Vector3(0, 0, -1)
-	# It covers the screen of whatever camera sees it, so only its own camera may.
-	mi.layers = 1 << (20 - _outline_materials.size())
-	cam.cull_mask = cam.cull_mask & ~(7 << 17) | mi.layers
-	mi.visible = _inked
-	_outline_passes.append(mi)
-	cam.add_child(mi)
+## A window of 1920 x 1080 real pixels. On a Mac with a sharper screen beside it, a plain monitor would
+## otherwise show it at half that: sizes are counted in the sharpest screen's pixels.
+func _size_window() -> void:
+	if _sized or OS.get_name() != "macOS" or DisplayServer.get_name() == "headless":
+		return
+	_sized = true
+	var window := get_window()
+	if window.mode != Window.MODE_WINDOWED:
+		return
+	var share := DisplayServer.screen_get_max_scale() / DisplayServer.screen_get_scale(window.current_screen)
+	var size := Vector2i(Vector2(1920, 1080) * share)
+	if window.size != size:
+		window.size = size
+		window.move_to_center()
+
+
+func _add_outline_pass(cam: Camera3D) -> void:
+	_outline = Outline.new()
+	_outline.enabled = _inked
+	_outline.near = cam.near
+	_outline.far = cam.far
+	cam.compositor = Compositor.new()
+	cam.compositor.compositor_effects = [_outline] as Array[CompositorEffect]
 
 
 func _toggle_outline() -> void:
 	_inked = not _inked
-	for mi in _outline_passes:
-		mi.visible = _inked
+	_outline.enabled = _inked
+	_show_outline()
+
+
+func _show_outline() -> void:
+	var ready := _outline.found.texture_rd_rid.is_valid()
+	if ready:
+		_grade.set_shader_parameter("found", _outline.found)
+	elif _inked:
+		get_tree().process_frame.connect(_show_outline, CONNECT_ONE_SHOT)  # Not found yet.
+	_grade.set_shader_parameter("inked", _inked and ready and _behind_cam.current)
 
 
 func _add_rain() -> void:
@@ -343,23 +352,27 @@ func _add_grade_pass() -> void:
 	rect.set_anchors_preset(Control.PRESET_FULL_RECT)
 	rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var m := ShaderMaterial.new()
-	m.shader = load("res://shaders/pixel_grade.gdshader")
-	for k in _weather.grade:
-		m.set_shader_parameter(k, _weather.grade[k])
+	m.shader = load("res://shaders/finish.gdshader")
+	m.set_shader_parameter("inked", false)  # Until the first are found.
 	rect.material = m
 	layer.add_child(rect)
 	_grade = m
 	get_viewport().size_changed.connect(_set_pixels)
 	_set_pixels()
+	_show_outline()
 
 
-## Draw the world at a low resolution. Text and bars are drawn over it at full sharpness.
+## Draw the world at a low resolution, whatever the window's size. Text and bars are drawn over it
+## at full sharpness.
 func _set_pixels() -> void:
 	var view := get_viewport()
-	var tall := view.get_texture().get_size().y
+	var full := Vector2(DisplayServer.window_get_size())  # The texture reports double on some screens.
+	if full.y < 1.0:
+		return
+	_full = full
 	view.scaling_3d_mode = Viewport.SCALING_3D_MODE_NEAREST
-	view.scaling_3d_scale = minf((PIXEL_ROWS[_rows] + 0.05) / tall, 1.0)  # A hair over, or it rounds down a row.
-	_grade.set_shader_parameter("pixel", maxf(tall / PIXEL_ROWS[_rows], 1.0))
+	view.scaling_3d_scale = minf((_rows + 0.05) / full.y, 1.0)  # A hair over, or it rounds down a row.
+	_grade.set_shader_parameter("rows", Vector2(floorf(full.x * view.scaling_3d_scale), minf(_rows, full.y)))
 
 
 ## Put something in a slot, or "" to empty it. What was there is returned, for the caller to place.
@@ -474,12 +487,6 @@ func _fighting_hint() -> String:
 	return text + "   F pick up   I inventory"
 
 
-func _set_highlights(on: bool) -> void:
-	_highlights = on
-	for m in _outline_materials:
-		m.set_shader_parameter("highlights", on)
-
-
 func _add_controls_hint() -> void:
 	var layer := CanvasLayer.new()
 	layer.layer = 2  # Above the color grade, so the text stays readable.
@@ -537,8 +544,13 @@ func _unhandled_input(event: InputEvent) -> void:
 			get_tree().quit()
 	if event is InputEventMouseButton and event.pressed and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	if event is InputEventMouseButton and event.pressed:
+		if event.button_index == MOUSE_BUTTON_WHEEL_UP:
+			_zoom_to = maxf(_zoom_to / 1.08, NEAREST)
+		if event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+			_zoom_to = minf(_zoom_to * 1.08, FURTHEST)
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_F7:
-		_rows = (_rows + 1) % PIXEL_ROWS.size()
+		_rows = PIXEL_ROWS[(PIXEL_ROWS.find(_rows) + 1) % PIXEL_ROWS.size()]
 		_set_pixels()
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_O:
 		_toggle_outline()
@@ -548,8 +560,6 @@ func _unhandled_input(event: InputEvent) -> void:
 		pick_up(pickup_near())
 	if event is InputEventJoypadButton and event.pressed and event.button_index == JOY_BUTTON_DPAD_UP:
 		pick_up(pickup_near())
-	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_H:
-		_set_highlights(not _highlights)
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_F2:
 		get_tree().change_scene_to_file("res://scenes/attack_lab.tscn")
 		return
@@ -561,9 +571,14 @@ func _unhandled_input(event: InputEvent) -> void:
 			_overhead_cam.current = true
 		else:
 			_behind_cam.current = true
+		_show_outline()  # They are only found for the first.
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
+	if Vector2(DisplayServer.window_get_size()) != _full:
+		_set_pixels()  # It can change a moment after the window opens.
+	_behind_cam.distance = lerpf(_behind_cam.distance, _zoom_to, 1.0 - exp(-9.0 * delta))
+	Look.watch(_hunter.get_global_transform_interpolated().origin, _behind_cam.global_position)
 	var item := pickup_near() if not _hunter.is_dead() else null
 	_prompt.text = ""
 	if item:
@@ -589,6 +604,8 @@ func _process(_delta: float) -> void:
 		_hunter.request_attack()
 	if "--test-runattack" in uargs and _frames == 60:
 		_hunter.request_attack()
+	if "--test-skill" in uargs and _frames == 40:
+		_hunter.request_skill()
 	if "--test-shift" in uargs and _frames == 40:
 		# Simulate a real Shift key press through the input system.
 		var key := InputEventKey.new()

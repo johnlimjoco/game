@@ -63,6 +63,13 @@ func _ready() -> void:
 		_wants_mouse = false
 		menu.open()
 	skip_menu = false
+	if "--parade" in args:  # Test hook: everyone in a row by the hunter, facing the camera.
+		_band.peaceful = true
+		_band.process_mode = Node.PROCESS_MODE_DISABLED
+		for k in _band.mobs.size():
+			_band.mobs[k].global_position = START + Vector3((k - (_band.mobs.size() - 1) * 0.5) * 1.9, -0.6, -3.0 - (k % 2) * 1.2)
+			_band.mobs[k].rotation.y = PI * 0.88
+			_band.mobs[k].reset_physics_interpolation()
 
 
 func _exit_tree() -> void:
@@ -122,7 +129,7 @@ func _members() -> Array:
 
 
 func _hint() -> String:
-	var text := "TESTING GROUND     Tab menu   R restart fight   F2 attack lab   G full game   F3 stats     " + _fighting_hint()
+	var text := "TESTING GROUND     Tab menu   R restart fight   F2 attack lab   G full game   O outline   F7 resolution   F3 stats     " + _fighting_hint()
 	if MobBand.only_attack != "":
 		text += "     only using: " + MobBand.only_attack
 	return text

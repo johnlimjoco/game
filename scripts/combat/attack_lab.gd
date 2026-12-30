@@ -58,6 +58,8 @@ var _post_hidden := false
 
 
 func _ready() -> void:
+	_size_window()
+	Look.apply()
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	var args := OS.get_cmdline_user_args()
 	var i := args.find("--attack")
@@ -455,6 +457,8 @@ func _make_sheets() -> void:
 				await RenderingServer.frame_post_draw
 			var img := get_viewport().get_texture().get_image()
 			img.convert(Image.FORMAT_RGBA8)
+			if img.get_height() != 540:
+				img.resize(960, 540, Image.INTERPOLATE_NEAREST)  # The size the panels are laid out at.
 			sheet.blit_rect(img, Rect2i(Vector2i(270, 85), CELL), Vector2i((i % cols) * CELL.x, (i / cols) * CELL.y))
 		sheet.save_png("%s/%s.png" % [_sheet, id.replace("/", "_")])
 		if id == ids[0]:

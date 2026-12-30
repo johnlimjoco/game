@@ -1,14 +1,13 @@
 // The hunter's cloak: a fine mesh laid smoothly over a coarse sheet of simulated points,
-// with folds that deepen toward the hem. Lit like the rest of the character.
+// with folds that deepen toward the hem.
 shader_type spatial;
-render_mode cull_disabled, specular_disabled;
+render_mode cull_disabled, specular_disabled, ambient_light_disabled;
 
 const int COLS = 15;
 const int ROWS = 14;
 uniform vec3 points[210];
 uniform vec4 tint : source_color = vec4(0.0); // Flash when hurt: color, and how much of it.
-uniform sampler2D paint : source_color, filter_linear_mipmap;
-#include "res://shaders/painted.gdshaderinc"
+#include "res://shaders/look.gdshaderinc"
 
 vec4 spline(float t) {
 	float t2 = t * t, t3 = t2 * t;
@@ -48,20 +47,10 @@ void vertex() {
 }
 
 void fragment() {
-	vec4 c = texture(paint, UV);
-	cloth = 1.0;
-	skyward = open_to_sky((INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz);
-	// In the shade the broad folds carry the tones: dark in the valleys, light along the ridges.
-	float ridge = sin((UV.x - 0.5) * 34.2 + 1.1 * sin(UV.y * 3.0 + 1.0)) * (FRONT_FACING ? 1.0 : -1.0);
-	skyward = skyward * 0.6 + ridge * 0.42 * smoothstep(0.05, 0.55, UV.y);
-	leaning = (c.a - 0.15) * 4.0 - (FRONT_FACING ? 0.0 : 0.25);
-	ALBEDO = mix(FRONT_FACING ? c.rgb : c.rgb * 0.45, vec3(0.0), tint.a);
-	EMISSION = tint.rgb * tint.a;
+	kind = CLOTH;
+	lean = -0.07;
+	shaded = open_to_sky((INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz) > 0.25 ? 1.0 : 0.0;
+	ALBEDO = vec3(1.0 - tint.a);
+	EMISSION = mix(tone_of(kind, shaded), tint.rgb, tint.a);
 	ROUGHNESS = 1.0;
-	AO = 0.30;
-	if (three) {
-		skyward = open_to_sky((INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz);
-		ALBEDO = vec3(1.0 - tint.a);
-		AO = 0.0;
-	}
 }

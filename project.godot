@@ -29,3 +29,18 @@ anti_aliasing/quality/msaa_3d=0
 
 3d/physics_engine="Jolt Physics"
 common/physics_interpolation=true
+
+[shader_globals]
+
+look_tones={
+"type": "sampler2D",
+"value": ""
+}
+look_hunter={
+"type": "vec3",
+"value": Vector3(0, 0, 0)
+}
+look_eye={
+"type": "vec3",
+"value": Vector3(0, 1000, 0)
+}

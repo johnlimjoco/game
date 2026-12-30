@@ -1,5 +1,5 @@
 extends Node3D
-## An item lying on the ground, waiting to be picked up, with a soft shaft of light to find it by.
+## An item lying on the ground, waiting to be picked up, with a shaft of light to find it by.
 
 const Items = preload("res://scripts/items/items.gd")
 const GLOW := Color(1.0, 0.86, 0.5)
@@ -29,20 +29,21 @@ func _ready() -> void:
 	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
 	m.billboard_mode = BaseMaterial3D.BILLBOARD_FIXED_Y
-	m.albedo_texture = _soft_shaft()
+	m.albedo_texture = _stepped_shaft()
 	_light.material_override = m
 	add_child(_light)
 
 
-## Brightest low in the middle, fading out to nothing on every side.
-static func _soft_shaft() -> ImageTexture:
+## Brightest low in the middle, stepping down to nothing on every side.
+static func _stepped_shaft() -> ImageTexture:
 	if _shaft == null:
 		var im := Image.create(32, 64, false, Image.FORMAT_RGBA8)
 		for y in 64:
 			for x in 32:
 				var side := 1.0 - absf((x + 0.5) / 16.0 - 1.0)
 				var up := 1.0 - (y + 0.5) / 64.0
-				im.set_pixel(x, y, Color(GLOW, 0.75 * side * side * (1.0 - up) * smoothstep(0.0, 0.08, up)))
+				var bright := 0.75 * side * side * (1.0 - up)
+				im.set_pixel(x, y, Color(GLOW, 0.42 if bright > 0.36 else (0.18 if bright > 0.10 else 0.0)))
 		_shaft = ImageTexture.create_from_image(im)
 	return _shaft
 

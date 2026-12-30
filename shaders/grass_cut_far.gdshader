@@ -1,6 +1,6 @@
 // Edges of the grass beyond.
 shader_type spatial;
-render_mode world_vertex_coords, diffuse_toon, specular_disabled, cull_back;
+render_mode world_vertex_coords, specular_disabled, ambient_light_disabled, cull_back;
 
 #define CUT
 #define LOOKS 8

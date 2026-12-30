@@ -4,20 +4,13 @@
 // give the crown its ragged outline from any side. The mesh: VERTEX is the middle of a dab, NORMAL the way it faces on the crown,
 // UV the way from its middle to this corner, UV2 its long axis (turn, tilt), COLOR its shade,
 // with luck in the alpha: from 0.5 up for those that stand.
-// Define MELTS before including to fade away right in front of the camera. High crowns do
-// without: it costs, since hidden parts can't be skipped.
-#include "res://shaders/painted.gdshaderinc"
-#include "res://shaders/melt.gdshaderinc"
-
-uniform float mute = 0.72;
-uniform sampler2D marks : filter_linear_mipmap, repeat_enable;  // 0 on small dark leaf tips.
-uniform float mark_tile = 9.0;
+#include "res://shaders/look.gdshaderinc"
 
 varying flat vec3 face;
 varying flat vec3 hub;    // Where the dab asks whether the sun reaches it: once, for all of it.
-varying flat vec3 shade;
+varying flat float needles;
 varying flat float luck;
-varying vec2 spot;        // Place on the dab, for the marks: they stay put whatever the view.
+varying vec3 spot;
 
 void vertex() {
 	vec3 mid = VERTEX;
@@ -32,24 +25,21 @@ void vertex() {
 	vec3 along = normalize(axis - flat_way * dot(axis, flat_way) + vec3(1e-4, 0.0, 0.0));
 	VERTEX = mid + (along * UV.x + cross(flat_way, along) * UV.y - (stands ? vec3(0.0) : flat_way * length(UV) * 0.35)) * size;
 	hub = mid + face * 1.6 * size;
-	spot = UV / mark_tile + vec2(luck * 7.3, luck * 3.1);
-	shade = tree_green(COLOR.rgb, MODEL_MATRIX[3].xyz, mute);
+	spot = VERTEX;
+	needles = step(COLOR.r, COLOR.b);
 }
 
 void fragment() {
-#ifdef MELTS
-	if (melts(length(VERTEX), FRAGCOORD.xy)) {
+	bool casting = PROJECTION_MATRIX[3][3] > 0.5;  // The sun's own view, for shadows.
+	if (!casting && in_the_way(spot)) {
 		discard;
 	}
-#endif
-	cloth = 2.0;
-	skyward = open_to_sky(face);
-	leaning = (luck - 0.5) * 0.1;
-	// Dark tips on most dabs that face up, like the tops of the grass. The rest stay plain.
-	float tip = smoothstep(0.35, 0.65, 1.0 - texture(marks, spot).r) * step(0.62, face.y + (luck - 0.5) * 0.5);
-	ALBEDO = shade * (1.0 - 0.86 * tip);
+	kind = needles > 0.5 ? PINE : LEAVES;
+	lean = (luck - 0.5) * 0.24;  // One tone all over each dab.
+	shaded = face.y + (luck - 0.5) * 0.5 > 0.62 ? 1.0 : 0.0;
+	ALBEDO = vec3(1.0);
+	EMISSION = tone_of(kind, shaded);
 	NORMAL = normalize((VIEW_MATRIX * vec4(face, 0.0)).xyz);
 	LIGHT_VERTEX = (VIEW_MATRIX * vec4(hub, 1.0)).xyz;
-	SPECULAR = 0.0;
-	ROUGHNESS = 0.0;  // No ink around leaves.
+	ROUGHNESS = 1.0;
 }

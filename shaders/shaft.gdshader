@@ -31,5 +31,7 @@ void fragment() {
 	// The dark in between swallows it, or shafts far off would pile up brighter than the nearest.
 	near *= exp(-max(-VERTEX.z - 16.0, 0.0) * 0.010);
 	ALBEDO = color;
-	ALPHA = strength * bright * rays * pow(through, 1.6) * tall * near;
+	// In a few flat steps, like paint laid over paint.
+	float thick = bright * rays * pow(through, 1.6) * tall;
+	ALPHA = strength * near * (thick > 0.62 ? 0.80 : (thick > 0.30 ? 0.45 : (thick > 0.12 ? 0.18 : 0.0)));
 }

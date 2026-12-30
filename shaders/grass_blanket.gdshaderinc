@@ -6,6 +6,8 @@
 // Include with TROD(p) defined; for the CUT pass also LOOKS (most steps taken down through
 // the layer), and FINE where characters come close enough for the depth to matter.
 
+#define OWN_LIGHT
+#include "res://shaders/look.gdshaderinc"
 #include "res://shaders/grass.gdshaderinc"
 
 uniform float grid = 0.5;  // Size of this sheet's cells.
@@ -58,10 +60,8 @@ void fragment() {
 	float away = distance(spot, CAMERA_POSITION_WORLD);
 	float blur = max(0.0, log2(away * 0.12));
 	vec3 n = normalize(up);
-	vec4 c = cover_at(spot.xz);
 	vec3 hit = spot;
-	float shade;
-	vec3 hue = vec3(1.0);
+	lean = 0.0;
 
 #ifdef CUT
 	bool top = cut_here(spot.xz, blur) < 0.0;
@@ -69,16 +69,8 @@ void fragment() {
 	const bool top = true;
 #endif
 	if (top) {
-		// The tops: flat and bright, with small dark tips.
-		// Pushed outward beside anyone passing, and sliding back as it closes.
-		vec2 pushed = spot.xz;
-#ifdef CUT
-		pushed -= TROD(spot.xz).xy * 0.25;
-#endif
-		float s = texture(strokes, pushed / STROKE_TILE).r;
-		float broad = texture(gusts, spot.xz / 31.0).r;
-		shade = mix(0.16, 1.24, s) * mix(0.90, 1.10, broad) * mix(0.96, 1.12, gust_at(spot.xz));
-		hue = mix(vec3(1.0, 0.90, 0.78), vec3(1.0), s);
+		// Calm grass is one plain color. Only the wind passes over it.
+		lean = blown(spot.xz, TIME) ? 1.0 : 2.0;
 	}
 #ifdef CUT
 	else {
@@ -116,12 +108,15 @@ void fragment() {
 			}
 			hit = spot + ray * t;
 			float level = 1.0 - t / whole;  // 1 at the tops, 0 at the roots.
-			// Stalks: streaks that run straight up and down, because they ignore the height.
-			float stalk = textureLod(strokes, hit.xz * 0.2, max(3.4, blur)).g;
-			// Two flat tones and a bright lip, with hard, ragged edges, like the cloak.
-			float lit = level + (stalk - 0.5) * 0.5;
-			shade = lit > 0.86 ? 0.62 : (lit > 0.38 ? 0.44 : 0.30);
-			hue = vec3(1.04, 0.90, 0.72);
+			// A solid cut side, one flat tone toward the sun and one away from it, with the light
+			// top draped raggedly over its upper edge.
+			float clump = textureLod(strokes, hit.xz * 0.2, max(3.4, blur)).g - 0.5;
+			vec2 q = hit.xz;
+			const float R = 0.7;  // The way the edge runs, not every nick in it.
+			vec2 out_way = vec2(cut_here(q + vec2(R, 0.0), 6.0) - cut_here(q - vec2(R, 0.0), 6.0),
+					cut_here(q + vec2(0.0, R), 6.0) - cut_here(q - vec2(0.0, R), 6.0));
+			float sunward = dot(out_way, normalize(to_sun.xz)) / max(length(out_way), 0.001);
+			lean = level + clump * 0.45 > 0.78 ? 2.0 : (sunward + clump * 0.2 > 0.0 ? 1.0 : 0.0);
 		} else {
 			if (!landed) {
 				discard;
@@ -131,31 +126,30 @@ void fragment() {
 			if (trod.z < 0.08 || cut_at(hit.xz, cover_at(hit.xz).a, 0.0, blur) > 0.0) {
 				discard;  // Bare ground beside the field, walked on or not.
 			}
-			float lying = textureLod(strokes, hit.xz / STROKE_TILE * 1.3 + 0.37, blur).g;
-			shade = mix(0.26, 0.50, lying);  // In the shade between the stalks.
-			hue = vec3(1.04, 0.92, 0.78);
-			// The standing grass throws its shadow across the floor.
-			vec2 slant = to_sun.xz / max(to_sun.y, 0.2) * height;
-			float lit = 1.0;
-			for (int k = 1; k <= 2; k++) {
-				lit = min(lit, step(0.0, cut_here(hit.xz + slant * float(k) / 2.4, blur)));
-			}
-			shade *= mix(0.62, 1.0, lit);
+			lean = 0.0;  // In the shade between the blades.
 		}
-		c = cover_at(hit.xz);
-		vec4 view = VIEW_MATRIX * vec4(hit, 1.0);
-		LIGHT_VERTEX = view.xyz;
 	}
+	LIGHT_VERTEX = (VIEW_MATRIX * vec4(hit, 1.0)).xyz;
 #endif
 #ifdef FINE
-	vec4 clip = PROJECTION_MATRIX * VIEW_MATRIX * vec4(hit, 1.0);
-	DEPTH = clip.z / clip.w;
+	// Worked out from the surface's own depth and rounded, so that it comes out the very same in the
+	// depth pass and in this one. Where the last digits differ, nothing is drawn: black specks.
+	float farther = 1.0 + round(distance(hit, spot) / away * 4096.0) / 4096.0;
+	DEPTH = (FRAGCOORD.z + PROJECTION_MATRIX[2][2]) / farther - PROJECTION_MATRIX[2][2];
 #endif
-	ALBEDO = c.rgb * hue * shade;
+	kind = GRASS;
+	shaded = 0.0;
+	ALBEDO = vec3(1.0);
+	EMISSION = tone_of(kind, 0.0);
 	NORMAL = normalize((VIEW_MATRIX * vec4(n, 0.0)).xyz);
-#ifdef CUT
-	ROUGHNESS = 0.0;  // No ink along the cut: it would be a mess of specks.
-#else
 	ROUGHNESS = 1.0;
-#endif
+}
+
+void light() {
+	vec3 base = tone_of(kind, 0.0);
+	if (LIGHT_IS_DIRECTIONAL) {
+		DIFFUSE_LIGHT = max(DIFFUSE_LIGHT, ATTENUATION > 0.5 ? tone_of(kind, lean) - base : vec3(0.0));
+	} else if (ATTENUATION > 0.05) {
+		DIFFUSE_LIGHT = max(DIFFUSE_LIGHT, tone_of(kind, 1.0) - base);
+	}
 }
