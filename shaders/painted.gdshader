@@ -26,4 +26,9 @@ void fragment() {
 	ALBEDO = FRONT_FACING ? c.rgb : c.rgb * 0.28;
 	ROUGHNESS = 1.0;
 	AO = 0.30;  // Little of the sky's light, so shadows keep their own color.
+	if (three) {
+		leaning = clamp((dot(c.rgb, vec3(0.299, 0.587, 0.114)) - 0.10) * 1.6, -0.2, 0.35);
+		ALBEDO = vec3(1.0);
+		AO = 0.0;
+	}
 }

@@ -3,6 +3,13 @@
 // darker or lighter than plain the spot is: hollows, brush marks.
 uniform float strength = 3.0;    // How bright a full wash is.
 uniform float sun_color = 0.45;  // How much of the sun's own color reaches the paint.
+uniform bool three = false;      // The flat look: exactly three colors for cloth and three for the rest.
+uniform vec3 cloth_a;            // Dark, middle, light.
+uniform vec3 cloth_b;
+uniform vec3 cloth_c;
+uniform vec3 body_a;
+uniform vec3 body_b;
+uniform vec3 body_c;
 varying float leaning;
 varying float cloth;  // 1 for cloaks, hoods and hats: three flat tones with hard edges. 2 for trees, 3 for the rest of the world, 4 for plants, 5 for black fur.
 varying float unseen;  // Black fur: 1 where no light picks out its edges.
@@ -120,7 +127,21 @@ float pool_of_light(float lit) {
 void light() {
 	float facing = dot(NORMAL, LIGHT);
 	vec3 color = LIGHT_COLOR / PI;
-	if (LIGHT_IS_DIRECTIONAL) {
+	if (three) {
+		if (LIGHT_IS_DIRECTIONAL) {
+			bool woven = cloth < 2.0;
+			float lit = facing + (woven ? 0.0 : leaning);
+			bool sunny = ATTENUATION > 0.5;
+			vec3 c = woven ? cloth_a : body_a;
+			if (sunny ? lit > 0.02 : skyward > 0.25) {
+				c = woven ? cloth_b : body_b;
+			}
+			if (sunny && lit > 0.62) {
+				c = woven ? cloth_c : body_c;
+			}
+			DIFFUSE_LIGHT += c;
+		}
+	} else if (LIGHT_IS_DIRECTIONAL) {
 		float lit = min(facing * 0.62 + 0.38, mix(gloom, 1.0, ATTENUATION)) + leaning;
 		float bright = max(color.r, max(color.g, color.b));
 		DIFFUSE_LIGHT += (cloth > 4.5 ? fur_light(facing, ATTENUATION, 1.0 - abs(dot(NORMAL, VIEW))) * strength : cloth > 3.5 ? plant_light(ATTENUATION) * strength : cloth > 2.5 ? scene_light(facing, ATTENUATION) * strength : cloth > 1.5 ? leaf_light(facing, ATTENUATION) * strength : cloth > 0.5 ? cloth_light(facing, ATTENUATION) : wash(lit) * strength) * mix(vec3(bright), color, sun_color);

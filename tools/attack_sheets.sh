@@ -5,8 +5,5 @@
 cd "$(dirname "$0")/.."
 # A script that doesn't load would leave the window waiting forever, so check first.
 if ! godot --headless --path . --check-only --script res://scripts/combat/attack_lab.gd; then exit 1; fi
-log=$(mktemp -t hunt_sheets)
-open -W -g -n -a /Applications/Godot.app --stdout "$log" --stderr "$log" --args --path "$PWD" res://scenes/attack_lab.tscn -- \
+SCENE=attack_lab tools/capture.sh \
 	--sheet "$PWD/screenshots/attacks${2:+/$2}" ${1:+--attack "$1"} ${2:+--view "$2"}
-cat "$log"
-rm -f "$log"

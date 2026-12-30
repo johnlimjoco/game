@@ -59,4 +59,9 @@ void fragment() {
 	EMISSION = tint.rgb * tint.a;
 	ROUGHNESS = 1.0;
 	AO = 0.30;
+	if (three) {
+		skyward = open_to_sky((INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz);
+		ALBEDO = vec3(1.0 - tint.a);
+		AO = 0.0;
+	}
 }
